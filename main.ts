@@ -1,12 +1,12 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// HEWSHADE, a best-game entry (Node 22, standard library only): the game is this directory's game/
+// folder, plain static files a desktop browser loads offline (game/index.html and its ES modules, no
+// library and no network request), and this program hands it in. It copies game/ and screenshots/ from
+// beside this file to /output and writes /output/dossier.json, the summary the judge reads, with the
+// vendored make.fun library. HEWSHADE is a top-down dungeon crawler with one rule: bodies are armour,
+// shadows are flesh. Throw your lantern past a beast, its shadow swings round toward you, and you cut
+// the shadow. Four seeded floors, five beasts, a warden on every stair and the Unlit Abbot at the
+// bottom, all drawn in code on one 2D canvas. The four screenshots are staged by the game itself
+// (?shot=1 to ?shot=4, listed in shots.json); scripts/ holds the tests and the capture program.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
