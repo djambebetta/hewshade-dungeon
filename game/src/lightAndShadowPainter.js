@@ -4,8 +4,9 @@
 import { shadowInReach } from './shadowCutting.js';
 import { GEAR } from './gearEffects.js';
 import { pillarSquares, FLOORS } from './floorGenerator.js';
+import { throwPoint } from './lanternLight.js';
 import { lightsOf, shadowsOf, heroShadowOf } from './runRules.js';
-import { INK, roomPicture, paintDoors, paintDoorSpill, paintPillar, paintStairs, grain, blend, box, nib, disc, path, pushTo } from './roomPainter.js';
+import { INK, roomPicture, paintDoors, paintDoorSpill, paintPillar, paintStairs, grain, blend, box, nib, disc, ring, path, pushTo } from './roomPainter.js';
 import { paintMonster, paintBeastSolid, paintShade, paintHusk, paintHero, paintHeroSolid, paintLantern, paintLoot, brightness } from './creaturePainter.js';
 
 export const DISPLAY_FONT = '"DejaVu Serif Condensed", "Palatino Linotype", Palatino, Georgia, serif';
@@ -13,7 +14,6 @@ const AMBIENT = ['#5C606C', '#5E5A66', '#565C6A', '#4C5262'];
 let lightMap = null;
 let oneLight = null;
 
-// Paint the whole dungeon view.
 export function paintScene(ctx, run, steady) {
 	const shake = steady ? 0 : run.shake;
 	ctx.save();
@@ -26,9 +26,11 @@ export function paintScene(ctx, run, steady) {
 	paintLightMap(ctx, run, lights, shadows);
 	if (run.room.kind === 'warden' && run.room.cleared) paintStairs(ctx, run.tick);
 	for (const door of run.room.doors) paintDoorSpill(ctx, run, door, paintShade);
+	if (run.lantern.throwTrailTimer > 0) paintThrownLight(ctx, run.lantern, shadows);
 	paintShadows(ctx, run, shadows);
 	for (const monster of run.monsters) for (const mark of monster.marks) paintMark(ctx, mark, monster);
 	paintActors(ctx, run, lights[0]);
+	if (run.lantern.throwTrailTimer > 0) paintThrowArc(ctx, run.lantern);
 	for (const effect of run.fx) EFFECTS[effect.kind]?.(ctx, effect, effect.age / effect.life);
 	if (run.fade > 0) box(ctx, `rgba(8,10,14,${run.fade})`, -20, -100, 1320, 1000);
 	ctx.restore();
@@ -100,6 +102,65 @@ function layShadow(ctx, shadow, colour, swell) {
 	ctx.restore();
 }
 
+// A fresh throw: a ring where the lantern landed, its light fanning onto the nearest beast's back.
+function paintThrownLight(ctx, lantern, shadows) {
+	ctx.save();
+	ctx.globalAlpha = Math.min(1, lantern.throwTrailTimer * 2);
+	const lit = shadows.filter((shadow) => !shadow.light.weak).sort((a, b) => a.d - b.d)[0];
+	if (lit) {
+		const { x, y, ux, uy, d } = lit;
+		const wide = lit.owner.r * 1.8;
+		const fan = ctx.createRadialGradient(lantern.x, lantern.y, 20, lantern.x, lantern.y, d + 40);
+		blend(fan, [[0, 'rgba(255,240,180,0.95)'], [1, 'rgba(255,200,100,0.6)']]);
+		ctx.fillStyle = fan;
+		path(ctx, [[x - uy * wide, y + ux * wide], [lantern.x, lantern.y], [x + uy * wide, y - ux * wide]]);
+		ctx.fill();
+		nib(ctx, '#FFD27A', 5);
+		ctx.stroke();
+	}
+	if (lantern.state === 'planted') {
+		for (const [colour, width] of [['#A8501E', 12], ['#FFD27A', 6]]) {
+			nib(ctx, colour, width);
+			ring(ctx, lantern.x, lantern.y, 58, 27);
+		}
+	}
+	ctx.restore();
+}
+
+// The way the lantern really flew, from the hand as far as it has come, in embers and arrowheads.
+function paintThrowArc(ctx, lantern) {
+	const flown = lantern.state === 'flying' ? lantern.t : 1;
+	const at = (t) => {
+		const p = throwPoint(lantern, t);
+		return [p.x, p.y - p.z - 40];
+	};
+	const points = Array.from({ length: 25 }, (_, i) => at((flown * i) / 24));
+	ctx.save();
+	ctx.globalAlpha = Math.min(1, lantern.throwTrailTimer * 2);
+	ctx.lineCap = ctx.lineJoin = 'round';
+	for (const [colour, width, dash] of [['rgba(240,112,46,0.4)', 28, []], [INK, 19, [1, 27]], ['#FFC24A', 13, [1, 27]]]) {
+		nib(ctx, colour, width);
+		ctx.setLineDash(dash);
+		path(ctx, points);
+		ctx.stroke();
+	}
+	ctx.setLineDash([]);
+	for (const t of [0.3, 0.6, 0.88]) {
+		if (t > flown) continue;
+		const [x, y] = at(t);
+		const [x2, y2] = at(t + 0.02);
+		pushTo(ctx, x, y);
+		ctx.rotate(Math.atan2(y2 - y, x2 - x));
+		path(ctx, [[-13, -17], [17, 0], [-13, 17], [-5, 0]], true);
+		nib(ctx, INK, 8);
+		ctx.stroke();
+		ctx.fillStyle = '#FFE3A1';
+		ctx.fill();
+		ctx.restore();
+	}
+	ctx.restore();
+}
+
 function paintShadows(ctx, run, shadows) {
 	const { hero } = run;
 	const splits = run.fx.filter((effect) => effect.kind === 'cut' && effect.age < 0.4);
@@ -116,7 +177,12 @@ function paintShadows(ctx, run, shadows) {
 		ctx.globalAlpha = 0.8;
 		if (!shadow.light.carried && shadowInReach(hero.x, hero.y, reach, shadow)) {
 			paintRimmed(ctx, shadow);
-		} else layShadow(ctx, shadow, INK, 0);
+		} else {
+			// A pale edge keeps the shape clear of dark stone.
+			layShadow(ctx, shadow, '#D9A45C', 3);
+			ctx.globalAlpha = 1;
+			layShadow(ctx, shadow, '#1A1D25', 0);
+		}
 	}
 	ctx.globalAlpha = 1;
 	for (const cut of splits) paintSplitShadow(ctx, cut);
@@ -252,7 +318,6 @@ const EFFECTS = {
 	},
 };
 
-// Words over the world always carry an ink outline.
 export function outlined(ctx, text, x, y, size, colour, edge, align = 'center') {
 	ctx.font = `bold ${size}px ${DISPLAY_FONT}`;
 	ctx.textAlign = align;
@@ -292,10 +357,4 @@ function ironSpike(ctx, points) {
 	path(ctx, points, true);
 	ctx.stroke();
 	ctx.fill();
-}
-
-function ring(ctx, x, y, r) {
-	ctx.beginPath();
-	ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
-	ctx.stroke();
 }

@@ -1,6 +1,6 @@
 // The rules of one run: rooms lock and clear, loot drops, keys open vaults, stairs lead down, and it ends.
 
-import { castShadow, shadowPoint } from './shadowCutting.js';
+import { gapTo, castShadow, shadowPoint } from './shadowCutting.js';
 import { newLantern, throwLantern, recallLantern, stepLantern, lanternAsLight, feedFlame } from './lanternLight.js';
 import { GEAR, FINDS, swingBlade, stepThroughShadow } from './gearEffects.js';
 import { spawnMonster, stepMonster, abbotLight } from './monsterBehaviour.js';
@@ -11,7 +11,7 @@ export const STAIRS = { x: 640, y: 290 };
 const HOLD_SECONDS = 0.12;
 const COUNT_WORDS = ['NO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE'];
 
-// Start a run on the first floor, or on any floor for a staged scene.
+// Start a run, on the first floor unless told otherwise.
 export function beginRun(seed, floorIndex = 0) {
 	const run = {
 		seed, rand: seededRandom(seed), state: 'title', floorIndex, floor: null, room: null, blocks: null,
@@ -25,7 +25,6 @@ export function beginRun(seed, floorIndex = 0) {
 	return run;
 }
 
-// Advance the whole run by one tick of the fixed clock.
 export function stepRun(run, intent, dt) {
 	run.tick += 1;
 	run.note = '';
@@ -63,14 +62,12 @@ export function stepRun(run, intent, dt) {
 	walkThroughDoors(run);
 }
 
-// Every light that casts a shadow a blade can cut.
 export function lightsOf(run) {
 	const lights = [lanternAsLight(run.lantern)];
 	for (const monster of run.monsters) if (monster.kind === 'abbot') lights.push(abbotLight(monster));
 	return lights;
 }
 
-// Every beast's shadow, from every light in the room.
 export function shadowsOf(run) {
 	const shadows = [];
 	for (const light of lightsOf(run)) {
@@ -82,12 +79,10 @@ export function shadowsOf(run) {
 	return shadows;
 }
 
-// The hero's own shadow.
 export function heroShadowOf(run) {
 	return run.lantern.state === 'carried' ? null : castShadow(lanternAsLight(run.lantern), run.hero, run.blocks);
 }
 
-// Load a room and set its beasts on their feet.
 export function enterRoom(run, roomId, side = null) {
 	if (run.room) run.room.loot = run.loot;
 	const { hero } = run;
@@ -102,7 +97,7 @@ export function enterRoom(run, roomId, side = null) {
 	}
 	hero.swing = null;
 	hero.dodge = 0;
-	Object.assign(run.lantern, { state: 'carried', x: hero.x, y: hero.y, z: 0 });
+	Object.assign(run.lantern, { state: 'carried', x: hero.x, y: hero.y, z: 0, throwTrailTimer: 0 });
 	Object.assign(run, { loot: room.loot, monsters: [], fx: [], fade: 1 });
 	if (!room.entered) {
 		room.entered = true;
@@ -122,7 +117,6 @@ export function enterRoom(run, roomId, side = null) {
 	}
 }
 
-// Put a piece of gear or a find on the floor.
 export function dropLoot(run, kind, x, y, pair = 0) {
 	run.loot.push({ kind, x, y, pair, age: 0 });
 }
@@ -145,7 +139,7 @@ export function thingInReach(run) {
 	return near.sort((a, b) => a.gap - b.gap)[0] ?? null;
 }
 
-// Show a headline at once, even in a fight. Behind another headline it waits its turn, and for a clear room.
+// Show a headline at once. Behind another it waits its turn, and for a clear room.
 function announce(run, lines, options = {}) {
 	const banner = { lines, seconds: options.seconds ?? 2.4, card: options.card ?? null, age: 0 };
 	if (!run.banner) run.banner = banner;
@@ -165,7 +159,7 @@ function strike(run) {
 		run.shake = Math.max(run.shake, 3);
 		if (!run.told.has('cut')) {
 			run.told.add('cut');
-			announce(run, ['CUT THE SHADOW', 'AND THE BEAST FALLS']);
+			announce(run, ['THROW THE LANTERN', 'CUT THE SHADOW']);
 		}
 		if (cuts >= 3) announceOnce(run, `chain${cuts}`, [`ONE CUT, ${COUNT_WORDS[Math.min(9, cuts)]} SHADOWS`]);
 	}
@@ -173,7 +167,6 @@ function strike(run) {
 	return hits;
 }
 
-// Go down the stairs.
 function descend(run) {
 	run.lantern.flame = Math.max(70, run.lantern.flame);
 	run.hero.draughts = Math.max(2, run.hero.draughts);
@@ -227,7 +220,7 @@ function heedIntent(run, intent) {
 	if (intent.dodge) startDodge(hero, intent);
 	const near = intent.use || intent.click ? thingInReach(run) : null;
 	if (intent.click) {
-		const taken = near && Math.hypot(near.x - intent.click.x, near.y - intent.click.y) < 90;
+		const taken = near && gapTo(near, intent.click) < 90;
 		if (taken) useThing(run, near);
 		else hero.swingWish = HOLD_SECONDS;
 	}
@@ -258,14 +251,14 @@ function heedIntent(run, intent) {
 	}
 }
 
-// Without a mouse the hero aims at the nearest shadow in reach, then the nearest beast, then straight ahead.
+// Without a mouse: aim at the nearest shadow in reach, then the nearest beast, then ahead.
 function guessAim(run, intent) {
 	const { hero } = run;
 	const reach = GEAR[hero.blade].reach;
 	let nearest = null;
 	let gap = Infinity;
 	for (const monster of run.monsters) {
-		const d = Math.hypot(monster.x - hero.x, monster.y - hero.y);
+		const d = gapTo(monster, hero);
 		if (d < gap) [gap, nearest] = [d, monster];
 	}
 	if (!nearest) {
@@ -282,7 +275,7 @@ function guessAim(run, intent) {
 		if (shadow.light.carried) continue;
 		for (const t of [0.2, 0.5, 0.8, 1]) {
 			const p = shadowPoint(shadow, t, 0);
-			const d = Math.hypot(p.x - hero.x, p.y - hero.y);
+			const d = gapTo(p, hero);
 			if (d < bestGap) [bestGap, best] = [d, p];
 		}
 	}
@@ -316,7 +309,7 @@ function applyHit(run, hit) {
 		}
 		if (hit.from) addEffect(run, 'link', { x: hit.from.x, y: hit.from.y, x2: hit.x, y2: hit.y, life: 0.5 });
 		const across = Math.atan2(hit.shadow.uy, hit.shadow.ux) + Math.PI / 2 + 0.25;
-		addEffect(run, 'cut', { x: hit.x, y: hit.y, t: hit.t, angle: across, shadow: hit.shadow, owner: monster, chained: Boolean(hit.from), life: 0.5 });
+		addEffect(run, 'cut', { x: hit.x, y: hit.y, angle: across, shadow: hit.shadow, owner: monster, chained: Boolean(hit.from), life: 0.5 });
 		feedFlame(run.lantern, 1.5);
 	} else {
 		addEffect(run, 'chips', { x: monster.x - hero.aimX * monster.r, y: monster.y - monster.h * 0.35, angle: Math.atan2(-hero.aimY, -hero.aimX), life: 0.35 });
@@ -361,7 +354,7 @@ function clearRoom(run) {
 	} else if (run.floorIndex === FLOORS.length - 1) dropLoot(run, 'draught', 760, 440);
 }
 
-const scatter = (run, ...finds) => finds.forEach(([kind, x, y]) => dropLoot(run, kind, x, y));
+export const scatter = (run, ...finds) => finds.forEach(([kind, x, y]) => dropLoot(run, kind, x, y));
 const clearedLine = (run) => `FLOOR ${run.floorIndex + 1} OF ${FLOORS.length} CLEARED`;
 
 function useThing(run, near) {
@@ -396,7 +389,7 @@ function openDoor(run, door) {
 function takeSmallFinds(run) {
 	const { hero } = run;
 	for (const item of run.loot) {
-		if (GEAR[item.kind] || item.age < 0.3 || Math.hypot(item.x - hero.x, item.y - hero.y) > 40) continue;
+		if (GEAR[item.kind] || item.age < 0.3 || gapTo(item, hero) > 40) continue;
 		item.taken = true;
 		if (item.kind === 'draught') hero.draughts += 1;
 		if (item.kind === 'key') hero.keys += 1;
@@ -415,8 +408,7 @@ function readDoors(run) {
 	if (!run.room.cleared || run.told.has('door')) return;
 	for (const door of run.room.doors) {
 		const beyond = run.floor.rooms[door.to];
-		const place = doorway(door);
-		if (!isGreat(beyond) || beyond.entered || Math.hypot(place.x - run.hero.x, place.y - run.hero.y) > 400) continue;
+		if (!isGreat(beyond) || beyond.entered || gapTo(doorway(door), run.hero) > 400) continue;
 		run.told.add('door');
 		announce(run, ['READ THE DOOR’S SHADOW'], { card: 'atlas', seconds: 3 });
 	}

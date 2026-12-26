@@ -12,12 +12,10 @@ const PRESSES = {
 };
 const SLOT_PRESSES = ['swing', 'lantern', 'charm', 'drink'];
 
-// No keys held, nothing pressed.
 export function idleIntent() {
-	return { moveX: 0, moveY: 0, aim: null, swing: false, lantern: false, use: false, charm: false, drink: false, dodge: false, atlas: false, restart: false, confirm: false, click: null };
+	return { moveX: 0, moveY: 0, aim: null, click: null };
 }
 
-// Listen to a canvas and hand out one intent per tick.
 export function listenForIntent(canvas) {
 	const held = new Set();
 	let pressed = new Set();

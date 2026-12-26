@@ -1,6 +1,7 @@
-// Draws the hero, the beasts, the lantern, loot and icons, and the solid outline each beast casts as a shadow.
+// Draws the hero, beasts, lantern, loot and icons, and the outline each beast casts as a shadow.
 
-import { INK, paintCrown, grain, blend, box, nib, disc, path, pushTo } from './roomPainter.js';
+import { gapTo } from './shadowCutting.js';
+import { INK, ring, paintCrown, grain, blend, box, nib, disc, path, pushTo } from './roomPainter.js';
 import { MONSTERS } from './monsterBehaviour.js';
 import { GEAR } from './gearEffects.js';
 
@@ -9,6 +10,7 @@ const ART = { gnarl: drawGnarl, wickmoth: drawWickmoth, stilter: drawStilter, ki
 const CROWN_AT = { gnarl: [0, -72], wickmoth: [0, -64], stilter: [6, -186], kilnback: [-10, -128], stitcher: [8, -112], abbot: [0, -296] };
 const EYES = { gnarl: [[-9, -44], [9, -44]], wickmoth: [[-5, -44], [5, -44]], stilter: [[12, -172]], kilnback: [[-34, -62], [-22, -64]], stitcher: [[8, -92]], abbot: [[0, -252]] };
 
+const TURN = Math.PI * 2;
 const outlines = new Map();
 
 // A pen draws parts in full colour, or everything in one flat colour for shadows and rims.
@@ -72,10 +74,10 @@ export function paintMonster(ctx, m, light, tick) {
 	pushTo(ctx, m.x + m.recoil * 9 * Math.sign(m.x - light.x), m.y);
 	footShade(ctx, m.r);
 	leanToLight(ctx, m, light);
-	if (lit > 0.25) paintBeastSolid(ctx, m, m.warden ? '#FFD98A' : '#FFCB78', 1);
+	paintBeastSolid(ctx, m, lit > 0.25 ? '#FFDC94' : '#8C98A0', 2);
 	ctx.restore();
 	figure(ctx, m, colourPen(ctx), tick);
-	ctx.globalAlpha = m.flash > 0 ? m.flash * 4.5 : (1 - lit) * 0.82;
+	ctx.globalAlpha = m.flash > 0 ? m.flash * 4.5 : (1 - lit) * 0.66;
 	if (ctx.globalAlpha > 0.02) paintBeastSolid(ctx, m, m.flash > 0 ? '#FFF6DC' : '#141B28', 0);
 	ctx.globalAlpha = 1;
 	paintEyes(ctx, m, m.stunned > 0 || m.pinned > 0);
@@ -88,18 +90,17 @@ export function paintBeastSolid(ctx, m, colour, swell) {
 }
 
 // A beast's outline at a chosen height, for door spills and icons.
-export function paintShade(ctx, kind, tall, crowned, colour = INK) {
+export function paintShade(ctx, kind, tall, crowned, colour = INK, swell = 0) {
 	const art = kind === 'chest' ? 70 : kind === 'anvil' ? 62 : MONSTERS[kind].h;
 	const scale = tall / art;
 	// Very tall beasts would become threads, so their width shrinks less than their height.
 	ctx.save();
 	ctx.scale(Math.max(scale, 0.8), scale);
-	ART[kind](ctx, solidPen(ctx, colour, 0), 1, 0);
+	ART[kind](ctx, solidPen(ctx, colour, swell), 1, 0);
 	if (crowned && CROWN_AT[kind]) paintCrown(ctx, CROWN_AT[kind][0], CROWN_AT[kind][1], 1.1, colour, colour);
 	ctx.restore();
 }
 
-// The remains of a fallen beast, tipped over and gone grey.
 export function paintHusk(ctx, husk, lit) {
 	const sprite = { ...husk, gait: 0, face: 1 };
 	pushTo(ctx, husk.x, husk.y);
@@ -114,7 +115,7 @@ export function paintHusk(ctx, husk, lit) {
 
 // Shift a pale copy a few pixels toward the light; what shows past the body is its warm rim.
 function leanToLight(ctx, body, light) {
-	const d = Math.max(1, Math.hypot(light.x - body.x, light.y - body.y));
+	const d = Math.max(1, gapTo(light, body));
 	pushTo(ctx, ((light.x - body.x) / d) * 6, ((light.y - body.y) / d) * 3 - 2);
 }
 
@@ -136,7 +137,6 @@ export function paintHero(ctx, hero, blade, carrying, light, tick) {
 	ctx.restore();
 }
 
-// The hero as a flat shape, for the shadow a planted lantern gives them.
 export function paintHeroSolid(ctx, hero, colour, swell) {
 	drawHero(ctx, hero, solidPen(ctx, colour, swell), false, 0);
 }
@@ -151,14 +151,12 @@ export function paintLantern(ctx, x, y, lift, flame, tick, size = 1, halo = true
 	if (halo) paintHalo(ctx, flicker);
 	const pen = colourPen(ctx);
 	pen.shape(glass, () => ctx.roundRect(-15, -46, 30, 38, 6));
-	pen.mark('#FFFFFF', () => ctx.ellipse(0, -24, 8 * flicker, 14 * (0.6 + flame / 250), 0, 0, Math.PI * 2));
+	pen.mark('#FFFFFF', () => ctx.ellipse(0, -24, 8 * flicker, 14 * (0.6 + flame / 250), 0, 0, TURN));
 	pen.shape('#2E3B42', 'M-19-8h38v8h-38Z', 3);
 	pen.shape('#2E3B42', 'M-20-46L0-62L20-46Z', 3);
 	nib(ctx, '#2E3B42', 3);
 	for (const bar of [-15, 15]) stroke(ctx, [[bar, -46], [bar, -8]]);
-	ctx.beginPath();
-	ctx.arc(0, -66, 7, 0, Math.PI * 2);
-	ctx.stroke();
+	ring(ctx, 0, -66, 7);
 	ctx.restore();
 }
 
@@ -171,7 +169,6 @@ function paintHalo(ctx, flicker) {
 	ctx.restore();
 }
 
-// A piece of loot under its beam of light.
 export function paintLoot(ctx, item, tick) {
 	const colour = GEAR[item.kind] ? '240,184,74' : item.kind === 'key' ? '127,196,176' : '226,120,60';
 	const rise = Math.min(1, item.age / 0.25);
@@ -182,15 +179,13 @@ export function paintLoot(ctx, item, tick) {
 	box(ctx, beam, -15, -tall, 30, tall);
 	box(ctx, `rgba(255,244,214,${0.5 * rise})`, -4, -tall * 0.8, 8, tall * 0.8);
 	nib(ctx, `rgba(${colour},1)`, 5);
-	ctx.beginPath();
-	ctx.ellipse(0, 2, 32, 13, 0, 0, Math.PI * 2);
-	ctx.stroke();
+	ring(ctx, 0, 2, 32, 13);
 	ctx.translate(0, -24 - Math.sin(tick * 0.06 + item.x) * 4);
 	paintIcon(ctx, item.kind, 0, 0, 56);
 	ctx.restore();
 }
 
-// A bold icon centred on (x, y), for the floor, the gear bar, the atlas and the report.
+// A bold icon centred on (x, y).
 export function paintIcon(ctx, kind, x, y, size) {
 	pushTo(ctx, x, y);
 	ctx.scale(size / 64, size / 64);
@@ -202,7 +197,7 @@ export function paintIcon(ctx, kind, x, y, size) {
 
 // How well a point is lit: 1 beside the light, 0 out of its reach.
 export function brightness(point, light) {
-	const d = Math.hypot(point.x - light.x, point.y - light.y) / light.radius;
+	const d = gapTo(point, light) / light.radius;
 	return d < 0.62 ? 1 : Math.max(0, 1 - (d - 0.62) / 0.45);
 }
 
@@ -234,11 +229,11 @@ const ICONS = {
 	waxheart(ctx, pen) {
 		pen.limb('#2A1D14', 3, [[0, -18], [2, -28]]);
 		pen.shape('#D8343C', () => heartPath(ctx, 26));
-		pen.mark('#FF9A8A', () => ctx.ellipse(-10, -8, 6, 4, -0.6, 0, Math.PI * 2));
+		pen.mark('#FF9A8A', () => ctx.ellipse(-10, -8, 6, 4, -0.6, 0, TURN));
 	},
 	draught(ctx, pen) {
 		pen.shape('#E2622B', 'M-8-14L-8-4Q-24 6-18 22Q0 32 18 22Q24 6 8-4L8-14Z');
-		pen.mark('#FFB35C', () => ctx.ellipse(-6, 12, 6, 8, 0.3, 0, Math.PI * 2));
+		pen.mark('#FFB35C', () => ctx.ellipse(-6, 12, 6, 8, 0.3, 0, TURN));
 		pen.shape('#C9A878', 'M-10-26h20v12h-20Z', 3);
 	},
 	key(ctx, pen) {
@@ -247,7 +242,7 @@ const ICONS = {
 		pen.shape('#7FC4B0', oval(-10, -8, 15));
 		pen.shape(INK, oval(-10, -8, 6), 0);
 	},
-	heart(ctx, pen) { pen.shape('#D8343C', () => heartPath(ctx, 28)); pen.mark('#FF9A8A', () => ctx.ellipse(-11, -9, 7, 4, -0.6, 0, Math.PI * 2)); },
+	heart(ctx, pen) { pen.shape('#D8343C', () => heartPath(ctx, 28)); pen.mark('#FF9A8A', () => ctx.ellipse(-11, -9, 7, 4, -0.6, 0, TURN)); },
 	flame(ctx, pen) {
 		pen.shape('#F0B84A', 'M2-30Q26-4 18 14Q0 36-18 14Q-24-2-8-12Q0-18 2-30');
 		pen.mark('#FFF1C8', oval(0, 12, 8, 11));
@@ -308,7 +303,7 @@ function drawWickmoth(ctx, pen, gait, tick) {
 	for (const s of [-1, 1]) {
 		pen.shape('#B99A6E', () => { ctx.moveTo(s * 5, -42); ctx.quadraticCurveTo(s * 30 * beat, -78, s * 50 * beat, -58); ctx.quadraticCurveTo(s * 54 * beat, -34, s * 5, -32); });
 		pen.shape('#8E6F4C', () => { ctx.moveTo(s * 5, -34); ctx.quadraticCurveTo(s * 38 * beat, -30, s * 32 * beat, -10); ctx.quadraticCurveTo(s * 14, -6, s * 4, -24); });
-		for (const [colour, r] of [['#4B2E24', 7], ['#F0B84A', 3]]) pen.mark(colour, () => ctx.ellipse(s * 33 * beat, -52, r, r, 0, 0, Math.PI * 2));
+		for (const [colour, r] of [['#4B2E24', 7], ['#F0B84A', 3]]) pen.mark(colour, () => ctx.ellipse(s * 33 * beat, -52, r, r, 0, 0, TURN));
 		pen.limb('#5B4332', 3, [[s * 3, -52], [s * 12, -66]]);
 	}
 	pen.shape('#5B4332', oval(0, -34, 9, 20));
@@ -343,7 +338,7 @@ function drawStitcher(ctx, pen, gait) {
 	pen.limb('#4E8C7C', 7, [[2, -36], [16 - step, -2]]);
 	pen.limb('#C8323A', 4, [[4, -106], [-22, -92], [-34, -62], [-52, -50], [-48, -26], [-64, -12]]);
 	pen.shape('#A9C0BC', 'M-14-30Q-26-84 4-116Q26-106 18-84Q-2-66 10-28Z');
-	pen.mark(INK, () => ctx.ellipse(6, -92, 9, 12, 0.3, 0, Math.PI * 2));
+	pen.mark(INK, () => ctx.ellipse(6, -92, 9, 12, 0.3, 0, TURN));
 	pen.limb('#7F9C97', 6, [[4, -66], [28, -58], [42, -70]]);
 	pen.shape('#F2F4EE', 'M38-74L48-70L78-40Z', 3);
 }

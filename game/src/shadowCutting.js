@@ -4,6 +4,8 @@
 const SAMPLE_STEP = 10;
 const SAMPLES_ACROSS = [-1, -0.5, 0, 0.5, 1];
 
+export const gapTo = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
 // The shadow a body throws away from a light, or null when the light does not reach it.
 export function castShadow(light, body, blocks) {
 	const dx = body.x - light.x;
@@ -64,7 +66,7 @@ export function cutShadows(blade, shadows, chain = false) {
 		const point = cutPoint(blade, shadow);
 		if (!point) continue;
 		taken.add(shadow.owner);
-		cuts.push({ shadow, x: point.x, y: point.y, t: point.t, from: null });
+		cuts.push({ shadow, x: point.x, y: point.y, from: null });
 	}
 	if (!chain) return cuts;
 	for (let i = 0; i < cuts.length; i += 1) {
@@ -72,15 +74,14 @@ export function cutShadows(blade, shadows, chain = false) {
 			if (taken.has(shadow.owner) || !shadowsTouch(cuts[i].shadow, shadow)) continue;
 			taken.add(shadow.owner);
 			const middle = shadowPoint(shadow, 0.45, 0);
-			cuts.push({ shadow, x: middle.x, y: middle.y, t: 0.45, from: cuts[i] });
+			cuts.push({ shadow, x: middle.x, y: middle.y, from: cuts[i] });
 		}
 	}
 	return cuts;
 }
 
-// True when a blade meets the body itself.
 export function strikesBody(blade, body) {
-	const d = Math.hypot(body.x - blade.x, body.y - blade.y);
+	const d = gapTo(body, blade);
 	if (d <= body.r) return true;
 	if (d - body.r > blade.reach) return false;
 	const turn = Math.abs(turnFromAim(blade, body.x, body.y));
@@ -98,9 +99,8 @@ export function shadowInReach(x, y, reach, shadow) {
 	return cutPoint({ x, y, ax: 1, ay: 0, reach, arc: Math.PI * 2 }, shadow) !== null;
 }
 
-// True when a wall or pillar stands on the straight line between two points.
 function wallBetween(a, b, blocks) {
-	const d = Math.hypot(b.x - a.x, b.y - a.y);
+	const d = gapTo(a, b);
 	const steps = Math.ceil(d / 16);
 	for (let i = 1; i < steps; i += 1) {
 		if (blocks(a.x + ((b.x - a.x) * i) / steps, a.y + ((b.y - a.y) * i) / steps)) return true;

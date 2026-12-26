@@ -5,16 +5,17 @@ import { fileURLToPath } from 'node:url';
 
 const gameDir = fileURLToPath(new URL('../game/', import.meta.url));
 const load = (name) => import(new URL(`../game/src/${name}.js`, import.meta.url));
-const { castShadow, shadowPoint } = await load('shadowCutting');
-const { lanternAsLight, newLantern, throwLantern, stepLantern } = await load('lanternLight');
+const { castShadow, gapTo, shadowPoint } = await load('shadowCutting');
+const { lanternAsLight, newLantern, throwLantern, stepLantern, throwPoint } = await load('lanternLight');
 const { GEAR, swingBlade } = await load('gearEffects');
 const { MONSTERS, spawnMonster } = await load('monsterBehaviour');
 const { FLOORS, digFloor, floorFaults, pillarSquares, roomBlocks, seededRandom } = await load('floorGenerator');
 const { newHero } = await load('heroMovement');
-const { beginRun, enterRoom, stepRun, dropLoot, lightsOf } = await load('runRules');
+const { beginRun, enterRoom, stepRun, dropLoot, lightsOf, shadowsOf } = await load('runRules');
+const { stageScene } = await load('floorVignettes');
 
 const FILES = ['main', 'shadowCutting', 'lanternLight', 'gearEffects', 'monsterBehaviour', 'floorGenerator', 'heroMovement',
-  'runRules', 'roomPainter', 'creaturePainter', 'lightAndShadowPainter', 'hudPainter', 'inputIntent', 'screenshotScenes'].map((name) => `${name}.js`);
+  'runRules', 'roomPainter', 'creaturePainter', 'lightAndShadowPainter', 'hudPainter', 'inputIntent', 'floorVignettes'].map((name) => `${name}.js`);
 const MAX_BYTES = 120_000;
 const TICK = 1 / 60;
 const openRoom = (x, y) => x < 80 || x > 1200 || y < 160 || y > 720;
@@ -84,22 +85,17 @@ check('2. a lantern thrown behind a Gnarl exposes its shadow for 24', () => {
   return `24 damage from ${Math.round(Math.hypot(gnarl.x - hero.x, gnarl.y - hero.y))} px away, blade reach ${GEAR.billhook.reach}`;
 });
 
+const shotSeed = (number) => 101 * number; // the seeds in shots.json
+const cutsIn = (run) => run.fx.filter((effect) => effect.kind === 'cut');
+
 check('3. shot 2: the Harrow chains through five shadows, the Billhook cuts one', () => {
-  const source = readFileSync(join(gameDir, 'src/screenshotScenes.js'), 'utf8');
-  const beasts = JSON.parse(source.match(/const FIVE = (\[.*\]);/)[1].replaceAll("'", '"'));
-  const scene = source.slice(source.indexOf('function gearScene'), source.indexOf('const FIVE'));
-  const [, heroX, heroY] = scene.match(/x: (\d+), y: (\d+), blade: 'harrow'/).map(Number);
-  const [, lampX, lampY, flame] = scene.match(/plantLantern\(run, (\d+), (\d+), (\d+)\)/).map(Number);
-  const [, aimX, aimY] = scene.match(/swingAt\(run, (\d+), (\d+)/).map(Number);
-  const hero = newHero(heroX, heroY);
-  aim(hero, aimX, aimY);
-  const monsters = beasts.map(([kind, x, y]) => spawnMonster(kind, x, y, FLOORS[1]));
-  const light = lanternAsLight({ x: lampX, y: lampY, flame, state: 'planted' });
-  const cuts = (blade) => swingBlade(blade, hero, monsters, shadowsFrom(light, monsters, openRoom)).filter((hit) => hit.kind === 'shadow');
-  const harrow = cuts('harrow');
-  must(harrow.length === 5, `the Harrow cut ${harrow.length}`);
-  must(cuts('billhook').length === 1, `the Billhook cut ${cuts('billhook').length}`);
-  return `Harrow 5 (${harrow.filter((hit) => hit.from).length} by chain), Billhook 1`;
+  const run = stageScene(2, shotSeed(2));
+  const cuts = cutsIn(run);
+  must(cuts.length === 5, `the Harrow cut ${cuts.length}`);
+  must(run.banner?.lines[0] === 'ONE CUT, FIVE SHADOWS', `the headline is ${run.banner?.lines}`);
+  const billhook = swingBlade('billhook', run.hero, run.monsters, shadowsOf(run)).filter((hit) => hit.kind === 'shadow').length;
+  must(billhook === 1, `the Billhook cut ${billhook}`);
+  return `Harrow 5 (${cuts.filter((cut) => cut.chained).length} by chain), Billhook 1`;
 });
 
 check('4. 50 seeds x 4 floors: connected, key reachable, stairs reachable', () => {
@@ -236,7 +232,7 @@ check('9. presses made during hit-stop still happen, and the first cut makes its
     act({ swing: true });
     for (let i = 0; i < 30 && run.hitStop <= 0; i += 1) act();
     must(run.hitStop > 0 && run.monsters[0].health === 24, 'the cut did not land');
-    must(run.banner?.lines[0] === 'CUT THE SHADOW' && !run.room.cleared, 'no headline during the fight');
+    must(run.banner?.lines.join() === 'THROW THE LANTERN,CUT THE SHADOW' && !run.room.cleared, 'no headline during the fight');
     for (let i = 0; i < frozenTick; i += 1) act();
     must(run.hitStop > 0, 'the press must fall inside the hit-stop');
     act({ [press]: true });
@@ -268,6 +264,62 @@ check('10. the Abbot: a cut by his own lamp deals half, by a thrown lantern full
   must(thrown?.kind === 'shadow' && thrown.damage === 24, `the thrown lantern gave ${thrown?.kind} ${thrown?.damage}`);
   must(own?.kind === 'shadow' && own.damage === 12, `his own lamp gave ${own?.kind} ${own?.damage}`);
   return `24 against 12, of ${abbot.maxHealth} health`;
+});
+
+check('11. a throw leaves a trail from the hand to the landing, which fades, and a recall or a door ends it', () => {
+  const run = stagedFight([['gnarl', 690, 400]]);
+  const { lantern } = run;
+  Object.assign(run.hero, { x: 500, y: 560 });
+  const act = (intent = {}) => stepRun(run, { ...idle, aim: { x: 838, y: 312 }, ...intent }, TICK);
+  must(lantern.throwTrailTimer === 0, 'a trail before any throw');
+  act({ lantern: true });
+  must(lantern.throwFromX === 500 && lantern.throwFromY === 560, `thrown from ${lantern.throwFromX}, ${lantern.throwFromY}`);
+  must(Math.abs(lantern.throwTrailTimer - 1.5) < 0.02, `the trail began at ${lantern.throwTrailTimer}`);
+  for (let i = 0; i < 9; i += 1) act();
+  const drawn = throwPoint(lantern, lantern.t);
+  must(lantern.state === 'flying' && gapTo(drawn, lantern) < 0.01 && Math.abs(drawn.z - lantern.z) < 0.01, 'the drawn arc is not the flight');
+  Object.assign(run.hero, { x: 300, y: 600 });
+  for (let i = 0, last = lantern.throwTrailTimer; i < 90; i += 1, last = lantern.throwTrailTimer) {
+    act();
+    must(lantern.throwTrailTimer < last || last === 0, 'the trail did not fade');
+  }
+  must(lantern.throwTrailTimer === 0 && lantern.state === 'planted', `the trail stopped at ${lantern.throwTrailTimer}`);
+  must(lantern.throwFromX === 500, 'walking moved the start of the throw');
+  const again = () => {
+    act({ lantern: true });
+    while (lantern.state !== 'carried') act();
+    act({ lantern: true });
+    must(lantern.throwTrailTimer > 1, 'a second throw left no trail');
+  };
+  again();
+  act({ lantern: true });
+  must(lantern.state === 'returning' && lantern.throwTrailTimer === 0, 'a recall kept the trail');
+  while (lantern.state !== 'carried') act();
+  act({ lantern: true });
+  enterRoom(run, run.floor.entryRoom);
+  must(lantern.throwTrailTimer === 0, 'the trail followed the hero into the next room');
+  return 'set at 1.5 s, on the true flight path, gone by itself, by recall and by door';
+});
+
+check('12. shots 1, 3 and 4 show what the rules made', () => {
+  const cover = stageScene(1, shotSeed(1));
+  const { lantern } = cover;
+  const [near] = cover.monsters;
+  const cuts = cutsIn(cover);
+  must(cuts.length === 1 && cuts[0].owner === near && near.maxHealth - near.health === GEAR.billhook.damage, 'the cover needs one cut for 24 on the near Gnarl');
+  must(cover.banner?.lines.join() === 'THROW THE LANTERN,CUT THE SHADOW', `the headline is ${cover.banner?.lines}`);
+  must(lantern.state === 'planted' && lantern.throwTrailTimer > 0.5, 'the throw no longer glows at full strength');
+  must(lantern.x === lantern.toX && lantern.y === lantern.toY && lantern.throwFromX === cover.hero.x, 'the lantern or the hero moved after the throw');
+  must(cover.monsters.length === 4 && cover.loot.length === 3, 'the cover needs four beasts and three finds');
+
+  const door = stageScene(3, shotSeed(3));
+  const beyond = door.room.doors.map((d) => door.floor.rooms[d.to]).find((room) => room.kind === 'warden');
+  must(door.banner?.card === 'atlas' && !beyond.entered && beyond.roster[0] === FLOORS[2].warden, 'the door must tell of the real warden');
+  must(door.hero.keys === 1, 'a vault key must be held');
+
+  const end = stageScene(4, shotSeed(4));
+  must(end.state === 'report' && end.banner.lines[0] === 'FLOOR 3 OF 4 CLEARED' && end.loot.length === 3, 'the stairs must open the report on floor 3');
+  return `the throw still has ${lantern.throwTrailTimer.toFixed(2)} s to glow when shot 1 is taken`;
 });
 
 console.log(failures === 0 ? '\n100% PASS' : `\n${failures} FAILED`);

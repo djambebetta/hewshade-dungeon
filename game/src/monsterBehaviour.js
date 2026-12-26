@@ -1,11 +1,10 @@
 // The five beasts, their crowned wardens and the Unlit Abbot: what each wants and how each attacks.
 // Every attack is announced by a mark on the floor that shows exactly where it will land.
 
-import { shadowPoint } from './shadowCutting.js';
+import { gapTo, shadowPoint } from './shadowCutting.js';
 
 const DARK_HASTE = 1.35;
 
-// Base numbers for every beast.
 export const MONSTERS = {
 	gnarl: { r: 28, h: 90, health: 48, damage: 12, speed: 96, wardenHealth: 3 },
 	wickmoth: { r: 20, h: 50, health: 20, damage: 6, speed: 130, wardenHealth: 4 },
@@ -17,7 +16,6 @@ export const MONSTERS = {
 
 const MINDS = { gnarl: stepGnarl, wickmoth: stepWickmoth, stilter: stepStilter, kilnback: stepKilnback, stitcher: stepStitcher, abbot: stepAbbot };
 
-// Make one beast.
 export function spawnMonster(kind, x, y, floor, warden = false) {
 	const base = MONSTERS[kind];
 	const size = warden ? 1.35 : 1;
@@ -62,7 +60,6 @@ export function abbotLight(m) {
 	return { x: m.lampX, y: m.lampY, radius: 460, carried: false, weak: true };
 }
 
-// Move a round body through a room, sliding along anything solid.
 export function slideBody(body, dx, dy, blocks, foot = Math.min(24, body.r)) {
 	const solid = (x, y) => blocks(x - foot, y) || blocks(x + foot, y) || blocks(x, y - foot) || blocks(x, y + foot);
 	let blocked = false;
@@ -153,8 +150,7 @@ function stepStitcher(m, room, dt) {
 		const mark = m.marks[0];
 		const shade = room.heroShadow;
 		const caught = shade && [0.1, 0.35, 0.6, 0.85].some((t) => {
-			const p = shadowPoint(shade, t, 0);
-			return Math.hypot(p.x - mark.x, p.y - mark.y) < mark.r;
+			return gapTo(shadowPoint(shade, t, 0), mark) < mark.r;
 		});
 		if (caught) room.hurtHero(m.damage, m.x, m.y);
 		else landMarks(m, room);
@@ -173,7 +169,6 @@ function stepStitcher(m, room, dt) {
 	m.clock = 0.5;
 }
 
-// The Unlit Abbot: his body cannot be hurt.
 function stepAbbot(m, room, dt) {
 	if (m.mind === 'slam') {
 		if (m.clock > 0) return;
@@ -256,7 +251,7 @@ function rushAlong(m, room, speed, dt) {
 function landMarks(m, room) {
 	for (const mark of m.marks) {
 		room.landed(mark);
-		if (Math.hypot(room.hero.x - mark.x, room.hero.y - mark.y) < mark.r + 6) room.hurtHero(m.damage, mark.x, mark.y);
+		if (gapTo(room.hero, mark) < mark.r + 6) room.hurtHero(m.damage, mark.x, mark.y);
 	}
 }
 
@@ -268,8 +263,4 @@ function rest(m, seconds) {
 
 function circleMark(x, y, r, life) {
 	return { kind: 'circle', x, y, r, t: 0, life };
-}
-
-function gapTo(a, b) {
-	return Math.hypot(a.x - b.x, a.y - b.y);
 }

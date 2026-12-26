@@ -12,7 +12,7 @@ import './creaturePainter.js';
 import { paintScene } from './lightAndShadowPainter.js';
 import { paintHud } from './hudPainter.js';
 import { listenForIntent } from './inputIntent.js';
-import { stageScene } from './screenshotScenes.js';
+import { stageScene } from './floorVignettes.js';
 
 const TICK = 1 / 60;
 const canvas = document.getElementById('game');
@@ -47,7 +47,7 @@ function startDelve(seed) {
 // Screenshot: stage one scene, paint it twice, and say when it is ready.
 function showShot(number, seed) {
 	try {
-		const run = stageScene(number, seed, ctx);
+		const run = stageScene(number, seed);
 		paint(run, true);
 		window.requestAnimationFrame(() => {
 			paint(run, true);

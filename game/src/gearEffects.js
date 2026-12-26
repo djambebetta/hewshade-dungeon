@@ -4,7 +4,7 @@ import { cutShadows, shadowCovers, strikesBody } from './shadowCutting.js';
 
 const DEGREES = Math.PI / 180;
 
-// Three blades and one charm. `rule` is the line shown beside the piece on the floor.
+// `rule` is the line shown beside the piece on the floor.
 export const GEAR = {
 	billhook: {
 		name: 'Billhook', slot: 'blade', rule: 'a quick hook, one shadow at a time',
@@ -23,7 +23,7 @@ export const GEAR = {
 	},
 };
 
-// Small finds that are used the moment they are taken, or kept on the belt.
+// Small finds, taken by walking over them.
 export const FINDS = { whetstone: 'Sharper blade', waxheart: 'More health', draught: 'Wax draught', key: 'Vault key' };
 
 // Resolve one swing. A cut shadow takes full damage (half by a weak light), a struck body one third, never both.
@@ -34,17 +34,16 @@ export function swingBlade(gearId, hero, monsters, shadows, sharpness = 1) {
 	const cuts = cutShadows(blade, shadows, gear.chains);
 	const cutOwners = new Set(cuts.map((cut) => cut.shadow.owner));
 	const hits = cuts.map((cut) => ({
-		kind: 'shadow', monster: cut.shadow.owner, damage: cut.shadow.light.weak ? Math.round(damage / 2) : damage, x: cut.x, y: cut.y, t: cut.t, shadow: cut.shadow,
-		from: cut.from ? { x: cut.from.x, y: cut.from.y } : null, pins: gear.pins ?? 0,
+		kind: 'shadow', monster: cut.shadow.owner, damage: cut.shadow.light.weak ? Math.round(damage / 2) : damage, x: cut.x, y: cut.y, shadow: cut.shadow,
+		from: cut.from, pins: gear.pins ?? 0,
 	}));
 	for (const monster of monsters) {
 		if (cutOwners.has(monster) || !strikesBody(blade, monster)) continue;
-		hits.push({ kind: 'body', monster, damage: monster.armoured ? 0 : Math.round(damage / 3), x: monster.x, y: monster.y });
+		hits.push({ kind: 'body', monster, damage: monster.armoured ? 0 : Math.round(damage / 3) });
 	}
 	return hits;
 }
 
-// The area a blade covers when swung along the hero's aim.
 function bladeShape(gear, hero) {
 	return { x: hero.x, y: hero.y, ax: hero.aimX, ay: hero.aimY, reach: gear.reach, arc: gear.arc, width: gear.width };
 }

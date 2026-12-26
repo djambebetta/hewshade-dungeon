@@ -8,7 +8,6 @@ const ROOM_WIDE = 1280;
 const ROOM_TALL = 800;
 const baked = new Map();
 
-// The empty room, painted once and kept.
 export function roomPicture(run) {
 	const { floorIndex, room } = run;
 	const key = `${run.seed}/${floorIndex}/${room.id}`;
@@ -27,7 +26,6 @@ export function roomPicture(run) {
 	return baked.get(key);
 }
 
-// Every doorway of the room: arch, leaf, bars, seal or crown.
 export function paintDoors(ctx, run) {
 	for (const door of run.room.doors) paintDoor(ctx, door, run.floor.rooms[door.to], run.room.cleared);
 }
@@ -45,23 +43,23 @@ export function paintDoorSpill(ctx, run, door, paintShade) {
 	pushTo(ctx, place.x, place.y);
 	ctx.rotate(Math.atan2(-place.dy, -place.dx) - Math.PI / 2);
 	const glow = ctx.createLinearGradient(0, 0, 0, long);
-	blend(glow, [[0, vault ? 'rgba(255,226,130,0.95)' : 'rgba(255,218,150,0.92)'], [0.65, vault ? 'rgba(240,184,74,0.55)' : 'rgba(240,170,90,0.6)'], [1, 'rgba(226,98,43,0)']]);
+	blend(glow, [[0, vault ? 'rgba(255,226,130,0.95)' : 'rgba(255,218,150,0.92)'], [0.7, vault ? 'rgba(250,200,96,0.7)' : 'rgba(255,196,116,0.8)'], [1, 'rgba(226,98,43,0)']]);
 	path(ctx, [[-near, 0], [near, 0], [far, long], [-far, long]], true);
 	ctx.fillStyle = glow;
 	ctx.fill();
 	ctx.clip();
 	const shown = vault ? ['chest'] : beyond.roster.slice(0, 3);
 	if (beyond.kind === 'forge') shown.push('anvil');
-	// The crowned beast stands in the middle, its escort to either side.
-	const order = shown.length === 3 ? [1, 0, 2] : shown.map((_, i) => i);
-	order.forEach((index, slot) => {
+	// The first beast stands in front, in the middle of three, its escort to either side.
+	for (let index = shown.length - 1; index >= 0; index -= 1) {
+		const slot = shown.length === 3 ? [1, 0, 2][index] : index;
 		const spread = shown.length === 1 ? 0 : slot / (shown.length - 1) - 0.5;
 		const tall = great ? (index === 0 ? 212 : 140) : vault ? 64 : Math.min(118, 84 + index * 12);
 		pushTo(ctx, spread * near * 1.5, -6);
 		ctx.scale(1, -1);
-		paintShade(ctx, shown[index], tall, great && index === 0);
+		for (const [colour, swell] of [['#FFF0C4', 3], [INK, 0]]) paintShade(ctx, shown[index], tall, great && index === 0, colour, swell);
 		ctx.restore();
-	});
+	}
 	ctx.restore();
 }
 
@@ -80,7 +78,6 @@ export function paintPillar(ctx, square, stone) {
 	ctx.strokeRect(x + 4, top + 54, size - 8, size + 6);
 }
 
-// The open stair down, with cold air rising from the floor below.
 export function paintStairs(ctx, tick) {
 	const { x, y } = STAIRS;
 	box(ctx, INK, x - 96, y - 66, 192, 112);
@@ -97,7 +94,6 @@ export function paintStairs(ctx, tick) {
 	ctx.globalAlpha = 1;
 }
 
-// Scale a #rrggbb colour's brightness.
 export function shade(colour, amount) {
 	const value = parseInt(colour.slice(1), 16);
 	const part = (shift) => Math.max(0, Math.min(255, Math.round(((value >> shift) & 255) * amount)));
@@ -112,16 +108,16 @@ export function grain(a, b, c = 0) {
 }
 
 function paintSlabs(ctx, plan, salt) {
-	box(ctx, shade(plan.stone, 0.45), 0, 0, ROOM_WIDE, ROOM_TALL);
+	box(ctx, shade(plan.stone, 0.66), 0, 0, ROOM_WIDE, ROOM_TALL);
 	for (let row = 2; row < 9; row += 1) {
 		const shift = row % 2 ? 40 : 0;
 		for (let column = 0; column < 16; column += 1) {
 			const x = column * 80 + shift;
 			const y = row * 80;
-			const tone = 0.93 + grain(column, row, salt) * 0.17;
+			const tone = 1.16 + grain(column, row, salt) * 0.12;
 			box(ctx, shade(plan.stone, tone), x + 2, y + 2, 76, 76);
 			box(ctx, shade(plan.stone, tone * 1.12), x + 2, y + 2, 76, 4);
-			box(ctx, shade(plan.stone, tone * 0.82), x + 2, y + 73, 76, 5);
+			box(ctx, shade(plan.stone, tone * 0.86), x + 2, y + 73, 76, 5);
 			paintWear(ctx, plan, x, y, column, row, salt);
 		}
 	}
@@ -131,25 +127,17 @@ function paintWear(ctx, plan, x, y, column, row, salt) {
 	const luck = grain(column + 40, row, salt);
 	if (luck < 0.2) {
 		ctx.fillStyle = shade(plan.stone, 0.5);
-		ctx.beginPath();
-		const corner = luck < 0.1 ? 78 : 2;
-		const inward = luck < 0.1 ? -1 : 1;
-		ctx.moveTo(x + corner, y + 2);
-		ctx.lineTo(x + corner + inward * 22, y + 2);
-		ctx.lineTo(x + corner + inward * 10, y + 12);
-		ctx.lineTo(x + corner, y + 20);
+		const [corner, inward] = luck < 0.1 ? [x + 78, -1] : [x + 2, 1];
+		path(ctx, [[corner, y + 2], [corner + inward * 22, y + 2], [corner + inward * 10, y + 12], [corner, y + 20]]);
 		ctx.fill();
 	} else if (luck < 0.34) {
 		nib(ctx, shade(plan.stone, 0.6), 2);
 		path(ctx, [[x + 12, y + 14], [x + 32 + luck * 40, y + 34], [x + 40, y + 50], [x + 62, y + 70]]);
 		ctx.stroke();
 	} else if (luck > 0.86) {
-		ctx.fillStyle = plan.stain;
 		ctx.globalAlpha = 0.3;
 		for (let i = 0; i < 5; i += 1) {
-			ctx.beginPath();
-			ctx.ellipse(x + 14 + grain(column, i, salt) * 52, y + 14 + grain(row, i, salt + 3) * 52, 8 + i * 2, 5 + i, 0, 0, Math.PI * 2);
-			ctx.fill();
+			disc(ctx, plan.stain, x + 14 + grain(column, i, salt) * 52, y + 14 + grain(row, i, salt + 3) * 52, 8 + i * 2, 5 + i);
 		}
 		ctx.globalAlpha = 1;
 	}
@@ -253,7 +241,7 @@ function paintSeal(ctx, x, y, r) {
 	ctx.fillRect(x - r * 0.12, y - r * 0.1, r * 0.24, r * 0.62);
 }
 
-// The five-pointed crown that marks a warden's door and a warden's head.
+// The crown that marks a warden's door and head.
 export function paintCrown(ctx, x, y, size, colour = '#F0B84A', edge = INK) {
 	const points = [[-22, 0], [-26, -24], [-13, -12], [0, -32], [13, -12], [26, -24], [22, 0]];
 	path(ctx, points.map(([px, py]) => [x + px * size, y + py * size]), true);
@@ -290,7 +278,7 @@ function line(ctx, x1, y1, x2, y2) {
 	ctx.stroke();
 }
 
-// Small brushes every painter shares: a filled box, an ellipse, a run of points, a line style, a gradient.
+// Small brushes every painter shares.
 export function box(ctx, colour, x, y, w, h) {
 	ctx.fillStyle = colour;
 	ctx.fillRect(x, y, w, h);
@@ -301,6 +289,12 @@ export function disc(ctx, colour, x, y, rx, ry = rx) {
 	ctx.beginPath();
 	ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
 	ctx.fill();
+}
+
+export function ring(ctx, x, y, rx, ry = rx) {
+	ctx.beginPath();
+	ctx.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), 0, 0, Math.PI * 2);
+	ctx.stroke();
 }
 
 export function pushTo(ctx, x, y) {

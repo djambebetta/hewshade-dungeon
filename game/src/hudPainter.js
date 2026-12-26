@@ -3,7 +3,7 @@
 import { GEAR } from './gearEffects.js';
 import { FLOORS, isGreat } from './floorGenerator.js';
 import { thingInReach } from './runRules.js';
-import { INK, box, nib } from './roomPainter.js';
+import { INK, box, disc, nib, path, ring } from './roomPainter.js';
 import { paintIcon } from './creaturePainter.js';
 import { DISPLAY_FONT, outlined } from './lightAndShadowPainter.js';
 
@@ -16,7 +16,6 @@ const SLOT = 100;
 const BAR_X = 640 - (SLOT * 4 + 24) / 2;
 const BAR_Y = 692;
 
-// Paint the whole overlay for the state the run is in.
 export function paintHud(ctx, run) {
 	if (run.state === 'title') return paintTitle(ctx, run);
 	const banner = run.banner;
@@ -24,16 +23,15 @@ export function paintHud(ctx, run) {
 	if (banner) paintBanner(ctx, banner);
 	paintVitals(ctx, run, 16, 14 + drop);
 	if (run.state === 'report') paintReport(ctx, run, 812, 128);
-	else if (banner?.card === 'atlas') paintAtlas(ctx, run, 872, 124, 392, 330);
-	else paintMinimap(ctx, run, 1054, 14 + drop);
+	else if (banner?.card === 'atlas') paintAtlas(ctx, run, 872, 124, 392, 330, 'FLOOR MAP');
+	else paintMinimap(ctx, run, 1040, 14 + drop);
 	paintBoss(ctx, run);
 	paintGearBar(ctx, run);
 	if (run.state === 'play' && !run.atlas) paintPrompt(ctx, run);
 	if (run.atlas) {
 		dim(ctx);
-		paintAtlas(ctx, run, 250, 130, 780, 540);
-		label(ctx, FLOORS[run.floorIndex].name, 640, 180, 30, PAPER_INK, 'center');
-		label(ctx, 'M  close the atlas', 640, 652, 20, PAPER_INK, 'center');
+		paintAtlas(ctx, run, 250, 130, 780, 540, `FLOOR MAP · ${FLOORS[run.floorIndex].name}`);
+		label(ctx, 'M  close the map', 640, 652, 20, PAPER_INK, 'center');
 	}
 	if (run.state === 'dead' || run.state === 'won') paintEnd(ctx, run);
 	return null;
@@ -58,8 +56,8 @@ function paintBanner(ctx, banner) {
 	box(ctx, '#171B1E', 0, 0, 1280, tall);
 	box(ctx, WAX, 0, tall, 1280, 4);
 	if (two) {
-		outlined(ctx, banner.lines[0], 685, 66, fitHeadline(ctx, banner.lines[0], 700, 70), BONE, 6);
-		outlined(ctx, banner.lines[1], 685, 114, fitHeadline(ctx, banner.lines[1], 690, 50), WAX, 6);
+		outlined(ctx, banner.lines[0], 685, 66, fitHeadline(ctx, banner.lines[0], 690, 70), BONE, 6);
+		outlined(ctx, banner.lines[1], 685, 114, fitHeadline(ctx, banner.lines[1], 690, 54), WAX, 6);
 	} else {
 		const size = fitHeadline(ctx, banner.lines[0], 1200);
 		outlined(ctx, banner.lines[0], 640, 53 + size * 0.36, size, BONE, 6);
@@ -78,37 +76,51 @@ function paintVitals(ctx, run, x, y) {
 }
 
 function paintMinimap(ctx, run, x, y) {
-	panel(ctx, x, y, 210, 160);
-	const cells = roomCells(run, x + 10, y + 10, 190, 140, 48, 6);
-	for (const [a, b] of cells.links) link(ctx, a, b, 9, '#8C7A58');
-	for (const { room, cx, cy, w, h } of cells.rooms) {
-		box(ctx, room.entered ? '#C9AE78' : '#5A5546', cx - w / 2, cy - h / 2, w, h);
-		if (['vault', 'warden', 'boss', 'forge'].includes(room.kind)) paintIcon(ctx, room.kind, cx, cy, h * 0.95);
-		if (room !== run.room) continue;
-		nib(ctx, '#FFF6DC', 4);
-		ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
-		dot(ctx, cx + (run.hero.x / 1280 - 0.5) * w * 0.8, cy + (run.hero.y / 800 - 0.5) * h * 0.8, 6);
-	}
+	panel(ctx, x, y, 224, 172);
+	box(ctx, '#A9803A', x + 3, y + 3, 218, 28);
+	label(ctx, `MAP · FL ${run.floorIndex + 1}/${FLOORS.length}`, x + 112, y + 25, 22, '#FFF6DC', 'center', 3);
+	paintFloorPlan(ctx, run, roomCells(run, x + 8, y + 34, 208, 134, 60), '#C9AE78', '#97866A');
 }
 
-// The floor atlas on parchment: every known room as a block with one large icon.
-function paintAtlas(ctx, run, x, y, wide, tall) {
+// The same floor plan on parchment, large enough to read across a table.
+function paintAtlas(ctx, run, x, y, wide, tall, title) {
 	sheet(ctx, x, y, wide, tall);
-	const inset = tall > 400 ? 70 : 14;
-	const cells = roomCells(run, x + 14, y + inset, wide - 28, tall - inset * 2, 150, 12);
-	for (const [a, b] of cells.links) link(ctx, a, b, 16, '#8A6C40');
-	for (const { room, cx, cy, w, h } of cells.rooms) {
-		ctx.fillStyle = room.entered ? '#8C6A3C' : '#B79A64';
-		nib(ctx, PAPER_INK, room === run.room ? 7 : 4);
-		ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
-		ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
-		paintIcon(ctx, room.kind, cx, cy, Math.min(w, h) * 0.92);
-		if (room === run.room) dot(ctx, cx + w * 0.36, cy + h * 0.3, 11);
+	label(ctx, title, x + wide / 2, y + 44, 32, PAPER_INK, 'center');
+	box(ctx, '#A9803A', x + 24, y + 55, wide - 48, 3);
+	paintFloorPlan(ctx, run, roomCells(run, x + 14, y + 62, wide - 28, tall - (tall > 400 ? 120 : 74), 150), '#A47A42', PAPER_INK);
+}
+
+// Rooms as chambers joined by corridors. Unexplored ones are only a dashed outline.
+function paintFloorPlan(ctx, run, { rooms, links }, stone, faint) {
+	const thin = Math.max(3, rooms[0].h * 0.07);
+	const dash = [thin * 2, thin * 1.6];
+	for (const [a, b] of links) {
+		const known = a.room.entered && b.room.entered;
+		if (known) link(ctx, a, b, thin * 5, PAPER_INK);
+		else ctx.setLineDash(dash);
+		link(ctx, a, b, known ? thin * 3 : thin * 1.5, known ? stone : faint);
+		ctx.setLineDash([]);
+	}
+	for (const { room, cx, cy, w, h } of rooms) {
+		const here = room === run.room;
+		const place = [cx - w / 2, cy - h / 2, w, h];
+		box(ctx, here ? '#FFC24A' : room.entered ? stone : faint === PAPER_INK ? PARCHMENT : '#24282A', ...place);
+		if (here) {
+			nib(ctx, PAPER_INK, thin * 4);
+			ctx.strokeRect(...place);
+		}
+		nib(ctx, here ? '#FFF6DC' : room.entered ? PAPER_INK : faint, here ? thin * 1.6 : thin);
+		if (!room.entered) ctx.setLineDash(dash);
+		ctx.strokeRect(...place);
+		ctx.setLineDash([]);
+		if (here) {
+			dot(ctx, cx + (run.hero.x / 1280 - 0.5) * w * 0.6, cy + (run.hero.y / 800 - 0.5) * h * 0.5, h * 0.24);
+		} else if (['vault', 'warden', 'boss', 'forge'].includes(room.kind)) paintIcon(ctx, room.kind, cx, cy, h * 0.66);
 	}
 }
 
 // Lay the known rooms out inside a box, cropped to the part of the lattice in use.
-function roomCells(run, x, y, wide, tall, most, gap) {
+function roomCells(run, x, y, wide, tall, most) {
 	const known = run.floor.rooms.filter((room) => room.seen);
 	const span = (axis) => [Math.min(...known.map((r) => r[axis])), Math.max(...known.map((r) => r[axis]))];
 	const [left, right] = span('x');
@@ -117,10 +129,8 @@ function roomCells(run, x, y, wide, tall, most, gap) {
 	const h = Math.min(most, tall / (bottom - top + 1));
 	const x0 = x + wide / 2 - (w * (right - left)) / 2;
 	const y0 = y + tall / 2 - (h * (bottom - top)) / 2;
-	const rooms = known.map((room) => ({ room, cx: x0 + (room.x - left) * w, cy: y0 + (room.y - top) * h, w: w - gap, h: h - gap }));
-	const byId = new Map(rooms.map((cell) => [cell.room.id, cell]));
-	const links = [];
-	for (const cell of rooms) for (const door of cell.room.doors) if (door.to > cell.room.id && byId.has(door.to)) links.push([cell, byId.get(door.to)]);
+	const rooms = known.map((room) => ({ room, cx: x0 + (room.x - left) * w, cy: y0 + (room.y - top) * h, w: w * 0.7, h: h * 0.68 }));
+	const links = rooms.flatMap((a) => rooms.filter((b) => b.room.id > a.room.id && a.room.doors.some((door) => door.to === b.room.id)).map((b) => [a, b]));
 	return { rooms, links };
 }
 
@@ -164,8 +174,10 @@ function paintPrompt(ctx, run) {
 	const near = thingInReach(run);
 	if (!near) return paintLesson(ctx, run);
 	let text = 'E  go down the stairs';
-	if (near.type === 'gear') text = `E  ${GEAR[near.item.kind].name}: ${GEAR[near.item.kind].rule}`;
-	if (near.type === 'door') {
+	if (near.type === 'gear') {
+		const { name, rule } = GEAR[near.item.kind];
+		text = `E  ${name}: ${rule}`;
+	} else if (near.type === 'door') {
 		const beyond = run.floor.rooms[near.door.to];
 		const waiting = beyond.roster.length;
 		if (near.door.locked) text = run.hero.keys > 0 ? 'E  unlock the vault' : 'Sealed: find the vault key';
@@ -191,7 +203,6 @@ function paintBoss(ctx, run) {
 	bar(ctx, 394, 50, 492, 18, abbot.health / abbot.maxHealth, '#D8343C');
 }
 
-// The floor report: four icons, four numbers.
 function paintReport(ctx, run, x, y) {
 	const tally = run.floorTally;
 	sheet(ctx, x, y, 452, 530);
@@ -201,7 +212,7 @@ function paintReport(ctx, run, x, y) {
 		const rowY = y + 74 + i * 124;
 		if (i > 0) box(ctx, '#B0915A', x + 28, rowY - 63, 396, 4);
 		paintIcon(ctx, icon, x + 82, rowY, 96);
-		label(ctx, `${value}`, x + 160, rowY + 34, 96, PAPER_INK, 'left');
+		label(ctx, `${value}`, x + 160, rowY + 30, 82, PAPER_INK, 'left');
 		label(ctx, word, x + 424, rowY + 34, 26, '#6B4A2A', 'right');
 	});
 	if (run.state === 'report') note(ctx, 'E  go down', x + 226, y + 568, BONE);
@@ -212,7 +223,7 @@ function paintTitle(ctx, run) {
 	outlined(ctx, 'HEWSHADE', 640, 250, 150, BONE, 9);
 	outlined(ctx, 'Cut the shadow and the beast falls.', 640, 312, 38, WAX, 5);
 	sheet(ctx, 270, 356, 740, 270);
-	const rows = [['lantern', 'E, Q or right click', 'throw or recall your lantern'], ['billhook', 'Left click', 'slash where you aim'], ['shadestep', 'WASD and Space', 'walk and dodge'], ['draught', '1 2 3 4', 'use a gear slot   ·   M atlas']];
+	const rows = [['lantern', 'E, Q or right click', 'throw or recall your lantern'], ['billhook', 'Left click', 'slash where you aim'], ['shadestep', 'WASD and Space', 'walk and dodge'], ['draught', '1 2 3 4', 'use a gear slot   ·   M map']];
 	rows.forEach(([icon, key, what], i) => {
 		const y = 396 + i * 62;
 		paintIcon(ctx, icon, 316, y, 48);
@@ -275,19 +286,14 @@ function note(ctx, text, x, y, colour) {
 
 function link(ctx, a, b, width, colour) {
 	nib(ctx, colour, width);
-	ctx.beginPath();
-	ctx.moveTo(a.cx, a.cy);
-	ctx.lineTo(b.cx, b.cy);
+	path(ctx, [[a.cx, a.cy], [b.cx, b.cy]]);
 	ctx.stroke();
 }
 
 function dot(ctx, x, y, r) {
-	ctx.fillStyle = '#FFE3A1';
+	disc(ctx, '#FFE3A1', x, y, r);
 	nib(ctx, '#C8323A', r * 0.6);
-	ctx.beginPath();
-	ctx.arc(x, y, r, 0, Math.PI * 2);
-	ctx.fill();
-	ctx.stroke();
+	ring(ctx, x, y, r);
 }
 
 function dim(ctx) {

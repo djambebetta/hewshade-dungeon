@@ -11,7 +11,6 @@ const DODGE_SECONDS = 0.26;
 const DODGE_SAFE_SECONDS = 0.18;
 const DODGE_COOLDOWN = 0.7;
 
-// A fresh hero with a billhook, two draughts and an empty charm hook.
 export function newHero(x, y) {
 	return {
 		x, y, vx: 0, vy: 0, r: 18, h: 104, health: 100, maxHealth: 100,
@@ -20,7 +19,6 @@ export function newHero(x, y) {
 	};
 }
 
-// Walk or dodge for one tick.
 export function moveHero(hero, intent, dt, blocks) {
 	hero.dodgeWait = Math.max(0, hero.dodgeWait - dt);
 	hero.safe = Math.max(0, hero.safe - dt);
@@ -59,7 +57,6 @@ export function startDodge(hero, intent) {
 	return true;
 }
 
-// Turn toward a point.
 export function aimHero(hero, x, y) {
 	const d = Math.hypot(x - hero.x, y - hero.y);
 	if (d < 6 || (hero.swing && hero.swing.t >= GEAR[hero.blade].windUp)) return;
@@ -68,7 +65,6 @@ export function aimHero(hero, x, y) {
 	if (Math.abs(hero.aimX) > 0.12) hero.face = Math.sign(hero.aimX);
 }
 
-// Take damage unless a dodge or a recent hurt protects the hero.
 export function hurtHero(hero, damage) {
 	if (hero.safe > 0 || hero.health <= 0) return false;
 	hero.health = Math.max(0, hero.health - damage);
@@ -77,7 +73,6 @@ export function hurtHero(hero, damage) {
 	return true;
 }
 
-// Drink one wax draught for 40 health.
 export function drinkDraught(hero) {
 	if (hero.draughts <= 0 || hero.health >= hero.maxHealth) return false;
 	hero.draughts -= 1;

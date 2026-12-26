@@ -3,11 +3,10 @@
 const LATTICE_WIDE = 4;
 const LATTICE_TALL = 3;
 
-// Every floor, in order.
 export const FLOORS = [
 	{ name: 'The Copper Undercroft', stone: '#8E7A55', stain: '#4E8C7C', rooms: 5, beasts: [3, 4], roster: ['gnarl', 'wickmoth', 'stilter'], warden: 'stilter', health: 1, damage: 1, drain: 1 },
 	{ name: 'The Kiln Galleries', stone: '#A5623A', stain: '#7A3420', rooms: 6, beasts: [4, 6], roster: ['gnarl', 'wickmoth', 'stilter', 'kilnback'], warden: 'kilnback', health: 1.6, damage: 1.2, drain: 1.4 },
-	{ name: 'The Salt Cloister', stone: '#C9B48C', stain: '#8FA39B', rooms: 7, beasts: [5, 7], roster: ['gnarl', 'stilter', 'kilnback', 'stitcher', 'stitcher'], warden: 'stitcher', health: 2.3, damage: 1.45, drain: 1.9 },
+	{ name: 'The Salt Cloister', stone: '#BFAC86', stain: '#8FA39B', rooms: 7, beasts: [5, 7], roster: ['gnarl', 'stilter', 'kilnback', 'stitcher', 'stitcher'], warden: 'stitcher', health: 2.3, damage: 1.45, drain: 1.9 },
 	{ name: 'The Unlit Nave', stone: '#6E6A60', stain: '#2E3B42', rooms: 2, beasts: [1, 1], roster: ['abbot'], warden: 'abbot', health: 2.1, damage: 1.7, drain: 2.4 },
 ];
 
@@ -25,7 +24,6 @@ const PILLARS = {
 	four: [[4, 3], [11, 3], [4, 6], [11, 6]],
 };
 
-// A small seeded generator.
 export function seededRandom(seed) {
 	let state = (seed >>> 0) || 1;
 	return () => {
@@ -36,7 +34,6 @@ export function seededRandom(seed) {
 	};
 }
 
-// Dig one whole floor.
 export function digFloor(seed, index) {
 	for (let attempt = 0; attempt < 200; attempt += 1) {
 		const rand = seededRandom(seed * 7919 + index * 104729 + attempt * 31);
@@ -57,17 +54,10 @@ export function floorFaults(floor) {
 	return faults;
 }
 
-// Rooms reachable from the entry, with or without the vault key.
 function roomsWithin(floor, haveKey) {
 	const reached = new Set([floor.entryRoom]);
-	const queue = [floor.entryRoom];
-	while (queue.length > 0) {
-		for (const door of floor.rooms[queue.shift()].doors) {
-			if (reached.has(door.to) || (door.locked && !haveKey)) continue;
-			reached.add(door.to);
-			queue.push(door.to);
-		}
-	}
+	// A Set hands out ids added while it is being walked, so this visits every room it finds.
+	for (const id of reached) for (const door of floor.rooms[id].doors) if (haveKey || !door.locked) reached.add(door.to);
 	return reached;
 }
 
@@ -80,12 +70,10 @@ export function roomBlocks(room) {
 	};
 }
 
-// The pillars of a room as squares in room pixels.
 export function pillarSquares(room) {
 	return PILLARS[room.template].map(([column, row]) => ({ x: column * 80, y: row * 80, size: 80 }));
 }
 
-// Where a doorway opens onto the floor, and which way is out.
 export function doorway(door) {
 	const { dx, dy } = SIDES[door.side];
 	if (door.side === 'north') return { x: door.at, y: 160, dx, dy };
@@ -96,7 +84,6 @@ export function doorway(door) {
 // Wardens and the Abbot wait behind a great crowned door.
 export const isGreat = (room) => room.kind === 'warden' || room.kind === 'boss';
 
-// The side of the next room a hero enters by.
 export function oppositeSide(side) {
 	return SIDES[side].back;
 }
