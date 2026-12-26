@@ -1,5 +1,5 @@
 // Shared by the smoke test and the capture program: serve game/ on a free port and open Chromium.
-// Playwright is not part of the entry. Name its index.mjs in PLAYWRIGHT, or have `playwright` installed.
+// Playwright is not part of the entry; install `playwright` locally to run the helper scripts.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
@@ -9,7 +9,7 @@ const gameDir = fileURLToPath(new URL('../game/', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 
 export async function openBrowser() {
-  const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
+  const { chromium } = await import('playwright');
   const server = createServer(async (request, response) => {
     const path = normalize(join(gameDir, new URL(request.url, 'http://game').pathname.replace(/\/$/, '/index.html')));
     try {
