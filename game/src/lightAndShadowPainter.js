@@ -3,14 +3,14 @@
 
 import { shadowInReach } from './shadowCutting.js';
 import { GEAR, FINDS } from './gearEffects.js';
+import { CHANDLER } from './marketStall.js';
 import { pillarSquares, FLOORS } from './floorGenerator.js';
 import { throwPoint } from './lanternLight.js';
 import { lightsOf, shadowsOf, heroShadowOf } from './runRules.js';
 import { INK, roomPicture, paintDoors, paintDoorSpill, paintPillar, paintBrazier, paintStairs, grain, blend, box, nib, disc, ring, path, fillPath, strokePath, pushTo } from './roomPainter.js';
-import { paintMonster, paintBeastSolid, paintShade, paintHusk, paintHero, paintHeroSolid, paintLantern, paintLoot, brightness } from './creaturePainter.js';
+import { paintMonster, paintBeastSolid, paintShade, paintHusk, paintHero, paintHeroSolid, paintLantern, paintLoot, paintIcon, paintChandler, brightness } from './creaturePainter.js';
 
 export const DISPLAY_FONT = '"DejaVu Serif Condensed", "Palatino Linotype", Palatino, Georgia, serif';
-const AMBIENT = ['#525662', '#5A4E58', '#535E72', '#454A62'];
 let lightMap = null;
 let oneLight = null;
 let veil = null;
@@ -22,9 +22,11 @@ export function paintScene(ctx, run, steady) {
 	ctx.translate(Math.round(Math.sin(run.tick * 2.1) * shake), Math.round(Math.cos(run.tick * 2.7) * shake));
 	const shadows = shadowsOf(run);
 	const lights = lightsOf(run);
+	const stall = run.room.kind === 'market';
 	ctx.drawImage(roomPicture(run), 0, 0);
 	paintDoors(ctx, run);
-	paintLightMap(ctx, run, lights, shadows);
+	// The Chandler's own candles light the rug.
+	paintLightMap(ctx, run, stall ? [...lights, { x: 640, y: 420, radius: 700, stall: true, weak: true }] : lights, shadows);
 	if (run.room.kind === 'warden' && run.room.cleared) paintStairs(ctx);
 	for (const door of run.room.doors) paintDoorSpill(ctx, run, door, paintShade);
 	paintWallWords(ctx, run);
@@ -32,7 +34,7 @@ export function paintScene(ctx, run, steady) {
 	paintShadows(ctx, run, shadows);
 	for (const monster of run.monsters) for (const mark of monster.marks) paintMark(ctx, mark, monster);
 	paintActors(ctx, run, lights);
-	for (const item of run.loot) paintLootLabel(ctx, item);
+	paintLootLabels(ctx, run);
 	if (run.lantern.throwTrailTimer > 0) paintThrowArc(ctx, run.lantern);
 	const order = [...run.fx].sort((a, b) => (a.kind === 'number') - (b.kind === 'number'));
 	for (const effect of order) EFFECTS[effect.kind]?.(ctx, effect, effect.age / effect.life);
@@ -40,16 +42,15 @@ export function paintScene(ctx, run, steady) {
 	ctx.restore();
 }
 
-// Headlines are painted on the north wall itself, behind the beasts. The Copper Undercroft has the monks' one rule
-// on every wall without a door in it.
+// Headlines are painted on the north wall itself, under the floor plate and behind the beasts. The first floor has
+// the monks' one rule on every wall without a door in it.
 const CARVED = ['THROW THE LANTERN', 'CUT THE SHADOW'];
 function paintWallWords(ctx, run) {
 	const bare = run.floorIndex === 0 && !run.room.doors.some((door) => door.side === 'north');
 	const lines = run.banner?.lines ?? (bare && CARVED);
 	if (!lines || run.monsters.some((m) => m.kind === 'abbot')) return;
-	const [first, second] = lines;
-	outlined(ctx, first, 680, second ? 74 : 112, fitHeadline(ctx, first, 680, second ? 66 : 84), '#F2E3BF', 8);
-	if (second) outlined(ctx, second, 680, 136, fitHeadline(ctx, second, 680, 60), '#FFC24A', 8);
+	const text = lines.join('  ·  ');
+	outlined(ctx, text, 680, 146, fitHeadline(ctx, text, 690, 56), run.banner ? '#FFC24A' : '#F2E3BF', 8);
 }
 
 export function fitHeadline(ctx, text, width, most) {
@@ -57,16 +58,38 @@ export function fitHeadline(ctx, text, width, most) {
 	return Math.min(most, Math.floor((width / ctx.measureText(text).width) * 100));
 }
 
-function paintLootLabel(ctx, item) {
-	const gear = GEAR[item.kind];
-	const text = gear?.name ?? FINDS[item.kind].name;
-	const size = gear ? 26 : 20;
-	ctx.font = `bold ${size}px ${DISPLAY_FONT}`;
-	const wide = ctx.measureText(text).width + 22;
-	const x = Math.max(86 + wide / 2, Math.min(1194 - wide / 2, item.x));
-	box(ctx, gear?.colour ?? '#8C7A58', x - wide / 2 - 2, item.y + 18, wide + 4, size + 14);
-	box(ctx, '#12171C', x - wide / 2, item.y + 20, wide, size + 10);
-	outlined(ctx, text, x, item.y + 21 + size, size, gear?.colour ?? '#F2E3BF', 0);
+// Each label names the thing; gear and wares have a second line for what it does, and a ware its price. A label keeps
+// off every beast's head, the Hewer and the labels before it: it tries below the thing first, then its sides, then above.
+function paintLootLabels(ctx, run) {
+	const taken = run.monsters.map((m) => ({ left: m.x - 48, right: m.x + 48, top: m.y - m.h - 12, bottom: m.y - m.h * 0.35 }));
+	taken.push({ left: run.hero.x - 34, right: run.hero.x + 34, top: run.hero.y - 118, bottom: run.hero.y - 10 });
+	for (const item of run.loot) {
+		const { name, verb, slot, colour = '#F2E3BF' } = GEAR[item.kind] ?? FINDS[item.kind];
+		const lines = slot || item.price ? [[name, 26, colour], [verb, 24, '#FFF6DC']] : [[name, 20, colour]];
+		const wide = 24 + Math.max(...lines.map(([text, size]) => {
+			ctx.font = `bold ${size}px ${DISPLAY_FONT}`;
+			return ctx.measureText(text).width;
+		}));
+		const tall = 10 + lines.reduce((sum, [, size]) => sum + size + 3, 0);
+		const places = [[0, 18], [wide / 2 + 40, -tall / 2 - 10], [-wide / 2 - 40, -tall / 2 - 10], [0, -tall - 62]].map(([dx, dy]) => {
+			const left = Math.max(84, Math.min(1196 - wide, item.x + dx - wide / 2));
+			const top = Math.max(166, Math.min(686 - tall, item.y + dy));
+			return { left, top, right: left + wide, bottom: top + tall };
+		});
+		const free = (p) => !taken.some((q) => p.left < q.right && p.right > q.left && p.top < q.bottom && p.bottom > q.top);
+		const place = (item.price ? null : places.find(free)) ?? places[0];
+		taken.push(place);
+		box(ctx, slot ? colour : '#8C7A58', place.left - 3, place.top - 3, wide + 6, tall + 6);
+		box(ctx, '#12171C', place.left, place.top, wide, tall);
+		let y = place.top + 2;
+		for (const [text, size, ink] of lines) outlined(ctx, text, place.left + wide / 2, (y += size + 2), size, ink, 0);
+		if (!item.price) continue;
+		// The price stands on the side the Hewer does not.
+		const { hero } = run;
+		const side = hero.x > item.x && Math.hypot(hero.x - item.x, hero.y - item.y) < 170 ? -1 : 1;
+		paintIcon(ctx, 'tallow', item.x + side * 54, item.y - 34, 46);
+		outlined(ctx, item.price, item.x + side * 76, item.y - 18, 48, item.price > hero.tallow ? '#FF8A7A' : '#FFE3A1', 6, side > 0 ? 'left' : 'right');
+	}
 }
 
 // Multiply the room by its light: a cool ambient, plus each lamp and brazier with the shadows taken out of it.
@@ -75,7 +98,7 @@ function paintLightMap(ctx, run, lights, shadows) {
 	oneLight ??= smallCanvas();
 	const map = lightMap.getContext('2d');
 	map.globalCompositeOperation = 'source-over';
-	box(map, AMBIENT[run.floorIndex], 0, 0, 640, 400);
+	box(map, FLOORS[run.floorIndex].dusk, 0, 0, 640, 400);
 	for (const light of lights) {
 		const beam = oneLight.getContext('2d');
 		beam.setTransform(1, 0, 0, 1, 0, 0);
@@ -86,6 +109,7 @@ function paintLightMap(ctx, run, lights, shadows) {
 		const reach = light.radius * 1.14 * flicker;
 		const pool = beam.createRadialGradient(light.x, light.y, 10, light.x, light.y, reach);
 		blend(pool, light.brazier ? [[0, 'rgba(170,96,44,1)'], [0.5, 'rgba(120,62,28,0.7)'], [1, 'rgba(90,36,16,0)']]
+			: light.stall ? [[0, 'rgba(178,150,110,1)'], [0.6, 'rgba(150,116,76,0.9)'], [1, 'rgba(120,64,30,0)']]
 			: light.weak ? [[0, 'rgba(70,140,170,1)'], [0.7, 'rgba(50,100,130,0.6)'], [1, 'rgba(20,50,80,0)']]
 				: [[0, 'rgba(178,160,118,1)'], [0.74, 'rgba(172,146,96,0.88)'], [0.89, 'rgba(150,104,54,0.5)'], [1, 'rgba(120,64,30,0)']]);
 		box(beam, pool, 0, 0, 1280, 800);
@@ -280,6 +304,7 @@ function paintActors(ctx, run, lights) {
 		if (light.brazier) actors.push([light.y, () => paintBrazier(ctx, light, tick)]);
 		else if (light.weak) actors.push([light.y, () => paintLantern(ctx, light.x, light.y, 30, 100, tick, 1, true, '#7FD0E8')]);
 	}
+	if (run.room.kind === 'market') actors.push([CHANDLER.y, () => paintChandler(ctx, CHANDLER)]);
 	actors.push([hero.y, () => paintHero(ctx, hero, hero.blade, carried, lights[0], tick)]);
 	if (carried) actors.push([hero.y + 0.1, () => paintLantern(ctx, hero.x - hero.face * 34, hero.y, 26, lantern.flame, tick, 0.8, true, glass)]);
 	else actors.push([lantern.y, () => paintLantern(ctx, lantern.x, lantern.y, lantern.z, lantern.flame, tick, 1, true, glass)]);
@@ -340,15 +365,22 @@ const EFFECTS = {
 	sink(ctx, e, age) {
 		disc(ctx, `rgba(14,20,32,${1 - age})`, e.x, e.y, 28 + age * 44, 12 + age * 18);
 	},
+	tallow(ctx, e, age) {
+		ctx.save();
+		ctx.globalAlpha = Math.min(1, (1 - age) * 2);
+		paintIcon(ctx, 'tallow', e.x - 16, e.y - 24 - age * 40, 30);
+		outlined(ctx, e.text, e.x + 2, e.y - 14 - age * 40, 26, '#F6E7C2', 5, 'left');
+		ctx.restore();
+	},
 	number(ctx, e, age) {
-		const [size, colour] = { severed: [84, '#FF9A3C'], shadow: [56, '#FFE3A1'], body: [28, '#B5B8B4'], burn: [34, '#FF9A3C'], hurt: [44, '#FF6A5A'], find: [28, '#F2E3BF'] }[e.tone];
+		const [size, colour] = { severed: [64, '#FF9A3C'], shadow: [40, '#FFE3A1'], body: [26, '#B5B8B4'], burn: [30, '#FF9A3C'], hurt: [40, '#FF6A5A'], find: [28, '#F2E3BF'] }[e.tone];
 		ctx.save();
 		ctx.globalAlpha = Math.min(1, (1 - age) * 3);
-		const pop = size > 50 ? 1 + 0.25 * Math.max(0, 1 - age * 8) : 1;
-		const y = Math.max(e.y - age * 34, 84);
+		const pop = size > 30 ? 1 + 0.25 * Math.max(0, 1 - age * 8) : 1;
 		const word = e.tone === 'severed' && e.text.startsWith('-');
-		outlined(ctx, e.text, e.x, y, (word || size < 80 ? size : 50) * pop, colour, 6);
-		if (word) outlined(ctx, 'SEVERED! ×2', e.x, y + 44, 46 * pop, '#FFF6DC', 7);
+		const y = Math.max(e.y - age * 34, word ? 240 : 200);
+		outlined(ctx, e.text, e.x, y, (word || e.tone !== 'severed' ? size : 50) * pop, colour, 6);
+		if (word) outlined(ctx, 'SEVERED! ×2', Math.max(230, Math.min(890, e.x)), y - 54, 38 * pop, '#FFF6DC', 6);
 		ctx.restore();
 	},
 };

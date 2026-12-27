@@ -20,7 +20,9 @@ export function roomPicture(run) {
 		const plan = FLOORS[floorIndex];
 		const salt = room.id * 17 + floorIndex * 91;
 		const tint = (amount) => shade(plan.stone, amount);
-		paintSlabs(ctx, plan, tint, salt);
+		paintSlabs(ctx, tint, salt);
+		paintInlay(ctx, room, plan, tint);
+		for (let row = 2; row < 9; row++) for (let column = 1; column < 15; column++) paintWear(ctx, plan, tint, column * 80, row * 80, column, row, salt);
 		paintWalls(ctx, tint, salt);
 		baked.set(key, canvas);
 	}
@@ -42,13 +44,14 @@ export function paintDoorSpill(ctx, run, door, paintShade) {
 	const far = great ? 215 : 92;
 	const long = great ? 300 : 150;
 	pushTo(ctx, place.x, place.y);
+	if (run.monsters.length > 0) ctx.globalAlpha = 0.45;
 	ctx.rotate(Math.atan2(-place.dy, -place.dx) - Math.PI / 2);
 	const glow = ctx.createLinearGradient(0, 0, 0, long);
 	blend(glow, [[0, 'rgba(255,220,144,0.94)'], [0.7, 'rgba(255,196,112,0.78)'], [1, 'rgba(226,98,43,0)']]);
 	fillPath(ctx, glow, [[-near, 0], [near, 0], [far, long], [-far, long]]);
 	ctx.clip();
 	const shown = vault ? ['chest'] : beyond.roster.slice(0, 3);
-	if (beyond.kind === 'forge') shown.push('anvil');
+	if (beyond.kind === 'market') shown.push('chandler');
 	for (let index = shown.length - 1; index >= 0; index -= 1) {
 		const slot = shown.length === 3 ? [1, 0, 2][index] : index;
 		const spread = shown.length === 1 ? 0 : slot / (shown.length - 1) - 0.5;
@@ -114,28 +117,85 @@ export function grain(a, b, c = 0) {
 	return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
-function paintSlabs(ctx, plan, tint, salt) {
-	box(ctx, tint(0.66), 0, 0, ROOM_WIDE, ROOM_TALL);
+// Flagstones seen from above: square, flat, with thin dark joints, and here and there one slab as big as four.
+function paintSlabs(ctx, tint, salt) {
+	box(ctx, tint(0.78), 0, 0, ROOM_WIDE, ROOM_TALL);
 	for (let row = 2; row < 9; row++) {
-		const shift = row % 2 ? 40 : 0;
-		for (let column = 0; column < 16; column++) {
-			const x = column * 80 + shift;
-			const y = row * 80;
-			const tone = 1.16 + grain(column, row, salt) * 0.12;
-			box(ctx, tint(tone), x + 2, y + 2, 76, 76);
-			box(ctx, tint(tone * 1.12), x + 2, y + 2, 76, 4);
-			box(ctx, tint(tone * 0.86), x + 2, y + 73, 76, 5);
-			paintWear(ctx, plan, tint, x, y, column, row, salt);
+		for (let column = 1; column < 15; column++) {
+			box(ctx, tint(1.12 + grain(column, row, salt) * 0.16), column * 80 + 1, row * 80 + 1, 77, 77);
 		}
+	}
+	for (let row = 2; row < 8; row += 2) {
+		for (let column = 1 + (row % 4) / 2; column < 14; column += 2) {
+			if (grain(column, row, salt + 5) < 0.3) box(ctx, tint(1.14 + grain(row, column, salt) * 0.14), column * 80 + 1, row * 80 + 1, 157, 157);
+		}
+	}
+}
+
+// One pattern let into each floor, in the floor's own second colour: a runner down a hall, a seal where a warden
+// waits, the Chandler's rug, or a frame or a diamond.
+function paintInlay(ctx, room, plan, tint) {
+	const [cx, cy] = [640, 440];
+	const lay = (points) => {
+		ctx.globalAlpha = 0.72;
+		fillPath(ctx, plan.stain, points);
+		ctx.globalAlpha = 0.8;
+		for (const [colour, width] of [[tint(0.5), 9], [tint(1.7), 4]]) {
+			nib(ctx, colour, width);
+			path(ctx, points, true);
+			ctx.stroke();
+		}
+	};
+	const slab = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+	const diamond = (x, y, w, h) => [[x - w, y], [x, y - h], [x + w, y], [x, y + h]];
+	ctx.save();
+	if (room.kind === 'market') paintRug(ctx);
+	else if (isGreat(room)) {
+		ctx.globalAlpha = 0.55;
+		disc(ctx, plan.stain, cx, cy, 230);
+		ctx.globalAlpha = 0.8;
+		for (const [r, width] of [[230, 8], [205, 3], [120, 6]]) {
+			nib(ctx, tint(1.45), width);
+			ring(ctx, cx, cy, r);
+		}
+		for (let i = 0; i < 12; i++) {
+			const [ux, uy] = [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)];
+			strokePath(ctx, tint(1.45), 4, [[cx + ux * 124, cy + uy * 124], [cx + ux * 202, cy + uy * 202]]);
+		}
+	} else if (room.template === 'hall' || room.template === 'pair') {
+		lay(slab(84, 340, 1112, room.template === 'hall' ? 120 : 200));
+		const middle = room.template === 'hall' ? 400 : cy;
+		for (let x = 160; x < 1200; x += 160) lay(diamond(x, middle, 44, 34));
+	} else if (room.template === 'four') {
+		lay(slab(240, 280, 800, 24));
+		lay(slab(240, 596, 800, 24));
+		lay(diamond(cx, cy, 170, 110));
+		lay(diamond(cx, cy, 90, 58));
+	} else {
+		lay(diamond(cx, cy, 400, 220));
+		ctx.globalAlpha = 1;
+		fillPath(ctx, tint(1.2), diamond(cx, cy, 320, 176));
+		lay(diamond(cx, cy, 150, 82));
+	}
+	ctx.restore();
+}
+
+function paintRug(ctx) {
+	for (let y = 344; y < 690; y += 14) for (const x of [198, 1066]) box(ctx, '#D8B878', x, y, 16, 5);
+	for (const [colour, inset] of [['#2A1216', 0], ['#8E2F2A', 6], ['#D9A44A', 20], ['#6E2028', 27]]) box(ctx, colour, 210 + inset, 336 + inset, 860 - inset * 2, 354 - inset * 2);
+	nib(ctx, '#D9A44A', 4);
+	for (const x of [310, 640, 970]) {
+		path(ctx, [[x - 90, 513], [x, 450], [x + 90, 513], [x, 576]], true);
+		ctx.stroke();
 	}
 }
 
 function paintWear(ctx, plan, tint, x, y, column, row, salt) {
 	const luck = grain(column + 40, row, salt);
-	if (luck < 0.2) {
-		const [corner, inward] = luck < 0.1 ? [x + 78, -1] : [x + 2, 1];
+	if (luck < 0.06) {
+		const [corner, inward] = luck < 0.03 ? [x + 78, -1] : [x + 2, 1];
 		fillPath(ctx, tint(0.5), [[corner, y + 2], [corner + inward * 22, y + 2], [corner + inward * 10, y + 12], [corner, y + 20]]);
-	} else if (luck < 0.34) {
+	} else if (luck < 0.2) {
 		strokePath(ctx, tint(0.6), 2, [[x + 12, y + 14], [x + 32 + luck * 40, y + 34], [x + 40, y + 50], [x + 62, y + 70]]);
 	} else if (luck > 0.86) {
 		ctx.globalAlpha = 0.3;
@@ -146,31 +206,31 @@ function paintWear(ctx, plan, tint, x, y, column, row, salt) {
 	}
 }
 
+// The north wall is the only one seen from the front: a pale cap, a dark face, and its shadow on the floor at its
+// foot. Of the other three only the tops show.
 function paintWalls(ctx, tint, salt) {
 	box(ctx, tint(0.34), 0, 0, ROOM_WIDE, 160);
-	for (let row = 0; row < 4; row++) {
-		for (let column = -1; column < 17; column++) {
-			const x = column * 80 + (row % 2) * 40;
-			box(ctx, tint(0.58 + grain(column, row, salt + 9) * 0.16), x + 2, 22 + row * 34, 76, 31);
-			box(ctx, tint(0.86), x + 2, 22 + row * 34, 76, 3);
-		}
+	for (let row = 0; row < 2; row++) {
+		for (let column = -1; column < 9; column++) box(ctx, tint(0.4 + grain(column, row, salt + 9) * 0.08), column * 160 + row * 80 + 2, 44 + row * 58, 156, 55);
 	}
-	box(ctx, tint(0.3), 0, 0, ROOM_WIDE, 20);
-	const foot = ctx.createLinearGradient(0, 160, 0, 190);
-	blend(foot, [[0, 'rgba(14,20,32,0.6)'], [1, 'rgba(14,20,32,0)']]);
-	box(ctx, foot, 80, 160, 1120, 30);
+	for (let x = 80; x <= 1200; x += 280) {
+		box(ctx, tint(0.3), x - 24, 40, 48, 120);
+		box(ctx, tint(0.52), x - 18, 40, 30, 120);
+	}
+	box(ctx, tint(1.02), 0, 0, ROOM_WIDE, 36);
+	box(ctx, tint(1.3), 0, 32, ROOM_WIDE, 5);
+	box(ctx, INK, 0, 37, ROOM_WIDE, 5);
+	const foot = ctx.createLinearGradient(0, 160, 0, 212);
+	blend(foot, [[0, 'rgba(14,20,32,0.82)'], [0.4, 'rgba(14,20,32,0.5)'], [1, 'rgba(14,20,32,0)']]);
+	box(ctx, foot, 80, 160, 1120, 52);
 	for (const x of [0, 1200]) {
-		box(ctx, tint(0.36), x, 0, 80, ROOM_TALL);
-		for (let row = 0; row < 10; row++) {
-			box(ctx, tint(0.44 + grain(x, row, salt) * 0.1), x + 5, row * 80 + 3, 70, 74);
-		}
-		box(ctx, tint(0.8), x === 0 ? 72 : 1200, 160, 8, 560);
+		box(ctx, tint(0.46), x, 0, 80, ROOM_TALL);
+		for (let row = 0; row < 10; row++) box(ctx, tint(0.58 + grain(x, row, salt) * 0.12), x + 4, row * 80 + 2, 72, 76);
+		box(ctx, tint(1.02), x === 0 ? 72 : 1200, 160, 8, 560);
 	}
-	box(ctx, tint(0.36), 0, 720, ROOM_WIDE, 80);
-	for (let column = 0; column < 16; column++) {
-		box(ctx, tint(0.44 + grain(column, 77, salt) * 0.1), column * 80 + 3, 731, 74, 64);
-	}
-	box(ctx, tint(0.8), 72, 720, 1136, 8);
+	box(ctx, tint(0.46), 0, 720, ROOM_WIDE, 80);
+	for (let column = 0; column < 16; column++) box(ctx, tint(0.58 + grain(column, 77, salt) * 0.12), column * 80 + 2, 730, 76, 66);
+	box(ctx, tint(1.02), 72, 720, 1136, 8);
 	nib(ctx, INK, 4);
 	ctx.strokeRect(80, 160, 1120, 560);
 }

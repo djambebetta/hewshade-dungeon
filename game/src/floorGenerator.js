@@ -1,13 +1,19 @@
-// Digs the four floors from a seed: rooms, doors, what waits inside and where a brazier burns on the wall.
+// Digs the nine floors from a seed: rooms, doors, what waits inside and where a brazier burns on the wall.
 
-const LATTICE_WIDE = 4;
-const LATTICE_TALL = 3;
+const LATTICE_WIDE = 5;
+const LATTICE_TALL = 4;
 
+// One row to a floor. `lead` stands in every fight room; `dusk` is the colour of the dark between the lights.
 export const FLOORS = [
-	{ name: 'The Copper Undercroft', stone: '#8E7A55', stain: '#4E8C7C', rooms: 6, beasts: [4, 5], roster: ['gnarl', 'wickmoth', 'stilter'], warden: 'stilter', health: 1, damage: 1, drain: 1 },
-	{ name: 'The Kiln Galleries', stone: '#A84E2C', stain: '#5E2418', rooms: 7, beasts: [5, 6], roster: ['gnarl', 'wickmoth', 'stilter', 'kilnback'], warden: 'kilnback', health: 1.6, damage: 1.2, drain: 1.4 },
-	{ name: 'The Salt Cloister', stone: '#B4C6C6', stain: '#6F9AA8', rooms: 8, beasts: [5, 7], roster: ['gnarl', 'stilter', 'kilnback', 'stitcher', 'stitcher'], warden: 'stitcher', health: 2.3, damage: 1.45, drain: 1.9 },
-	{ name: 'The Unlit Nave', stone: '#5F5A78', stain: '#2B2A44', rooms: 2, beasts: [1, 1], roster: ['abbot'], warden: 'abbot', health: 2.1, damage: 1.7, drain: 2.4 },
+	{ name: 'The Tallow Cellars', stone: '#94714C', stain: '#6B3F26', dusk: '#565260', rooms: 7, beasts: [4, 5], roster: ['gnarl', 'wickmoth', 'stilter'], lead: 'gnarl', warden: 'stilter', health: 1, damage: 1, drain: 1 },
+	{ name: 'The Kiln Galleries', stone: '#A84E2C', stain: '#5E2418', dusk: '#5A4E58', rooms: 7, beasts: [4, 5], roster: ['gnarl', 'wickmoth', 'stilter', 'kilnback'], lead: 'kilnback', warden: 'kilnback', health: 1.2, damage: 1.1, drain: 1.2 },
+	{ name: 'The Drowned Stair', stone: '#5E9488', stain: '#1F4F58', dusk: '#4C6068', rooms: 8, beasts: [5, 7], roster: ['gnarl', 'wickmoth', 'stilter', 'gnarl'], lead: 'stilter', warden: 'wickmoth', health: 1.4, damage: 1.2, drain: 1.35 },
+	{ name: 'The Salt Cloister', stone: '#B4C6C6', stain: '#6F9AA8', dusk: '#535E72', rooms: 8, beasts: [5, 6], roster: ['gnarl', 'stilter', 'stitcher', 'stitcher'], lead: 'stitcher', warden: 'stitcher', health: 1.6, damage: 1.3, drain: 1.5 },
+	{ name: 'The Wax Market', stone: '#C09A4C', stain: '#8A3A22', dusk: '#5C5460', rooms: 9, beasts: [5, 6], roster: ['gnarl', 'wickmoth', 'stilter', 'kilnback', 'stitcher'], lead: 'wickmoth', warden: 'gnarl', health: 1.8, damage: 1.4, drain: 1.65 },
+	{ name: 'The Copper Undercroft', stone: '#8E7A55', stain: '#2F7C6C', dusk: '#525662', rooms: 10, beasts: [6, 8], roster: ['gnarl', 'wickmoth', 'stilter', 'kilnback'], lead: 'stilter', warden: 'stilter', health: 2, damage: 1.5, drain: 1.8 },
+	{ name: 'The Bone Orchard', stone: '#B08E86', stain: '#6E3A44', dusk: '#5A5262', rooms: 10, beasts: [6, 8], roster: ['gnarl', 'stilter', 'stitcher', 'wickmoth'], lead: 'stitcher', warden: 'stitcher', health: 2.2, damage: 1.6, drain: 2 },
+	{ name: 'The Black Foundry', stone: '#6A6A70', stain: '#B0461E', dusk: '#544C54', rooms: 10, beasts: [6, 8], roster: ['gnarl', 'stilter', 'stitcher', 'kilnback'], lead: 'kilnback', warden: 'kilnback', health: 2.4, damage: 1.7, drain: 2.2 },
+	{ name: 'The Unlit Nave', stone: '#5F5A78', stain: '#2B2A44', dusk: '#454A62', rooms: 9, beasts: [6, 8], roster: ['gnarl', 'wickmoth', 'stilter', 'stitcher'], lead: 'stitcher', warden: 'abbot', health: 2.6, damage: 1.8, drain: 2.4 },
 ];
 
 const SIDES = {
@@ -17,12 +23,13 @@ const SIDES = {
 	west: { dx: -1, dy: 0, back: 'east' },
 };
 const BRAZIER_PLACES = [[96, 270], [96, 480], [96, 690], [1184, 270], [1184, 480], [1184, 690]];
-// Doorways keep clear of the corner panels, the gear bar and every pillar.
-const DOOR_PLACES = { north: [500, 640, 800], south: [240, 1040], east: [360, 600], west: [360, 600] };
+// Doorways keep clear of the corner panels, the gear bar, the bag strip and every pillar.
+const DOOR_PLACES = { north: [500, 640, 800], south: [170, 240], east: [360, 600], west: [360, 600] };
 const PILLARS = {
 	open: [],
 	pair: [[4, 5], [11, 5]],
 	four: [[4, 3], [11, 3], [4, 6], [11, 6]],
+	hall: [[2, 3], [5, 3], [10, 3], [13, 3], [2, 6], [5, 6], [10, 6], [13, 6]],
 };
 
 export function seededRandom(seed) {
@@ -108,13 +115,6 @@ function tryFloor(rand, index) {
 		return room;
 	};
 	const entry = add(Math.floor(rand() * LATTICE_WIDE), Math.floor(rand() * LATTICE_TALL), 'entry');
-	if (index === FLOORS.length - 1) {
-		const nave = branch(entry, 'boss');
-		if (!nave) return null;
-		nave.roster = ['abbot'];
-		return { index, rooms, entryRoom: 0, stairsRoom: nave.id, keyRoom: null, vaultRoom: null };
-	}
-
 	const fights = plan.rooms - 4;
 	const path = [entry];
 	for (let i = 0; i < fights; i++) {
@@ -122,20 +122,22 @@ function tryFloor(rand, index) {
 		if (!next) return null;
 		path.push(next);
 	}
-	const warden = branch(path[path.length - 1], 'warden');
-	const forge = branch(pick(rand, path.slice(0, 2)), 'forge');
+	const deepest = index === FLOORS.length - 1;
+	const warden = branch(path[path.length - 1], deepest ? 'boss' : 'warden');
+	const market = branch(pick(rand, path.slice(1, 4)), 'market');
 	const vault = branch(pick(rand, path), 'vault', true);
-	if (!warden || !forge || !vault) return null;
+	if (!warden || !market || !vault) return null;
 
 	for (const room of path.slice(1)) {
 		room.roster = rosterFor(rand, plan, index, path.indexOf(room));
-		room.template = pick(rand, ['open', 'pair', 'four']);
+		room.template = pick(rand, ['open', 'pair', 'four', 'hall']);
 	}
-	warden.roster = [plan.warden, 'gnarl', 'gnarl'];
+	path[fights].template = 'hall'; // two rows of stone always lead up to the warden's door
+	warden.roster = deepest ? ['abbot'] : [plan.warden, 'gnarl', 'gnarl'];
 	vault.roster = [plan.roster[plan.roster.length - 1], 'gnarl', 'wickmoth'];
 	vault.template = 'four';
 	const key = pick(rand, path.slice(1));
-	for (const room of rooms) hangBraziers(rand, room, index === 0 ? 1 : 2);
+	for (const room of rooms) hangBraziers(rand, room, deepest ? 0 : index === 0 ? 1 : 2);
 	return { index, rooms, entryRoom: entry.id, stairsRoom: warden.id, keyRoom: key.id, vaultRoom: vault.id };
 }
 
@@ -156,7 +158,7 @@ function rosterFor(rand, plan, index, depth) {
 	const [fewest, most] = plan.beasts;
 	const count = fewest + Math.floor(rand() * (most - fewest + 1));
 	if (index === 0 && depth === 1) return ['gnarl', 'gnarl', 'wickmoth'];
-	const roster = [plan.warden, 'gnarl'];
+	const roster = [plan.lead, 'gnarl'];
 	while (roster.length < count) {
 		const kind = pick(rand, plan.roster);
 		const heavy = kind === 'kilnback' && roster.includes('kilnback');

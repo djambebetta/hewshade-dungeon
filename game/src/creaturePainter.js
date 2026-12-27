@@ -6,7 +6,7 @@ import { MONSTERS } from './monsterBehaviour.js';
 import { GEAR } from './gearEffects.js';
 
 // Art is drawn with feet at (0, 0), up is negative y, at the size of the plain (uncrowned) beast.
-const ART = { gnarl: drawGnarl, wickmoth: drawWickmoth, stilter: drawStilter, kilnback: drawKilnback, stitcher: drawStitcher, abbot: drawAbbot, chest: drawChest, anvil: drawAnvil };
+const ART = { gnarl: drawGnarl, wickmoth: drawWickmoth, stilter: drawStilter, kilnback: drawKilnback, stitcher: drawStitcher, abbot: drawAbbot, chest: drawChest, chandler: drawChandler };
 const CROWN_AT = { gnarl: [0, -72], wickmoth: [0, -64], stilter: [6, -186], kilnback: [-10, -128], stitcher: [8, -112], abbot: [0, -296] };
 const EYES = { gnarl: [[-9, -44], [9, -44]], wickmoth: [[-5, -44], [5, -44]], stilter: [[12, -172]], kilnback: [[-34, -62], [-22, -64]], stitcher: [[8, -92]], abbot: [[0, -252]] };
 
@@ -71,11 +71,13 @@ export function paintMonster(ctx, m, light, tick) {
 	pushTo(ctx, m.x + m.recoil * 9 * Math.sign(m.x - light.x), m.y);
 	footShade(ctx, m.r);
 	leanToLight(ctx, m, light);
-	paintBeastSolid(ctx, m, lit > 0.25 ? '#FFDC94' : '#8C98A0', 2);
+	// A hit is a crisp white rim: the beast itself is never washed out.
+	if (m.flash > 0) paintBeastSolid(ctx, m, '#FFFFFF', 8);
+	else paintBeastSolid(ctx, m, lit > 0.25 ? '#FFDC94' : '#8C98A0', 2);
 	ctx.restore();
 	figure(ctx, m, colourPen(ctx), tick);
-	ctx.globalAlpha = m.flash > 0 ? m.flash * 2.6 : (1 - lit) * 0.66;
-	if (ctx.globalAlpha > 0.02) paintBeastSolid(ctx, m, m.flash > 0 ? '#FFF6DC' : '#141B28', 0);
+	ctx.globalAlpha = (1 - lit) * 0.66;
+	if (ctx.globalAlpha > 0.02 && m.flash <= 0) paintBeastSolid(ctx, m, '#141B28', 0);
 	ctx.globalAlpha = 1;
 	paintEyes(ctx, m, m.stunned > 0 || m.pinned > 0);
 	if (m.phase === 2) for (const [x, size] of [[-42, 58], [0, 84], [42, 58]]) paintIcon(ctx, 'flame', x, -298 - size * 0.3 - (tick + x) % 9, size);
@@ -88,7 +90,7 @@ export function paintBeastSolid(ctx, m, colour, swell) {
 }
 
 export function paintShade(ctx, kind, tall, crowned, colour = INK, swell = 0) {
-	const art = kind === 'chest' ? 70 : kind === 'anvil' ? 62 : MONSTERS[kind].h;
+	const art = kind === 'chest' ? 70 : kind === 'chandler' ? 134 : MONSTERS[kind].h;
 	const scale = tall / art;
 	ctx.save();
 	ctx.scale(Math.max(scale, 0.8), scale);
@@ -178,6 +180,13 @@ export function paintLoot(ctx, item, tick) {
 	ctx.restore();
 }
 
+export function paintChandler(ctx, { x, y }) {
+	pushTo(ctx, x, y);
+	footShade(ctx, 40);
+	drawChandler(ctx, colourPen(ctx));
+	ctx.restore();
+}
+
 export function paintIcon(ctx, kind, x, y, size) {
 	pushTo(ctx, x, y);
 	ctx.scale(size / 64, size / 64);
@@ -252,7 +261,12 @@ const ICONS = {
 		pen.shape('#F0B84A', 'M2-30Q26-4 18 14Q0 36-18 14Q-24-2-8-12Q0-18 2-30');
 		pen.mark('#FFF1C8', oval(0, 12, 8, 11));
 	},
-	forge(ctx, pen) { ctx.translate(0, 26); ctx.scale(0.8, 0.8); drawAnvil(ctx, pen); },
+	tallow(ctx, pen) {
+		pen.shape('#F6E7C2', 'M-13 28v-32q13-8 26 0v32q-13 7-26 0Z');
+		pen.mark('#D8BE8A', 'M4 30v-36q5 0 9 3v31Z');
+		pen.shape('#FFB23C', 'M0-34Q14-18 6-9Q0-4-6-9Q-14-18 0-34', 3);
+	},
+	market(ctx, pen) { ICONS.tallow(ctx, pen); },
 	vault(ctx, pen) { ctx.translate(0, 26); ctx.scale(0.78, 0.78); drawChest(ctx, pen); },
 	warden(ctx) { paintCrown(ctx, 0, 18, 1.15); },
 	boss(ctx, pen) { paintCrown(ctx, 0, 4, 1); pen.shape('#C8323A', oval(0, 18, 10)); },
@@ -357,9 +371,21 @@ function drawChest(ctx, pen) {
 	pen.shape('#F0B84A', 'M-9-48h18v20h-18Z', 3);
 }
 
-function drawAnvil(ctx, pen) {
-	pen.shape('#6E8089', 'M-46-58L40-58L40-40L16-34L16-16L32 0L-30 0L-14-16L-14-34Q-36-40-46-58');
-	pen.mark('#A9BAC0', 'M-38-56h74v6h-74Z');
+// The Chandler: a hooded candle-seller with lit tapers on the brim and a tray of tallow.
+function drawChandler(ctx, pen) {
+	pen.shape('#6B4A6E', 'M-40 0Q-44-70-18-96L18-96Q44-70 40 0Q0 12-40 0');
+	pen.mark('#8C6690', 'M-32-4Q-34-66-12-90L-2-90Q-18-56-14 2Z');
+	pen.shape('#4C3352', 'M-24-88Q-26-132 0-134Q26-132 24-88Q0-74-24-88');
+	pen.mark(INK, oval(0, -100, 15, 14));
+	for (const x of [-6, 6]) pen.mark('#FFD25E', oval(x, -101, 3.5));
+	for (const [x, y] of [[-22, -122], [0, -134], [22, -122]]) candle(pen, x, y, 5, 18);
+	pen.shape('#8A5A34', 'M-52-52L52-52L46-38L-46-38Z');
+	for (const x of [-34, -12, 12, 34]) candle(pen, x, -52, 6, 16);
+}
+
+function candle(pen, x, y, wide, tall) {
+	pen.shape('#F2E3BF', `M${x - wide} ${y}v${-tall}h${wide * 2}v${tall}Z`, 3);
+	pen.shape('#FFB23C', oval(x, y - tall - 8, wide * 0.7, 7), 2);
 }
 
 function drawHero(ctx, hero, pen, carrying, tick) {

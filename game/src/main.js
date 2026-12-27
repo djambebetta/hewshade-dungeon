@@ -3,8 +3,10 @@
 import './shadowCutting.js';
 import './lanternLight.js';
 import './gearEffects.js';
+import './marketStall.js';
 import './monsterBehaviour.js';
 import { FLOORS } from './floorGenerator.js';
+import './floorObjective.js';
 import './heroMovement.js';
 import { beginRun, stepRun } from './runRules.js';
 import './roomPainter.js';

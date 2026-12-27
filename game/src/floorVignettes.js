@@ -6,33 +6,33 @@
 import { castShadow, cutShadows, gapTo } from './shadowCutting.js';
 import { throwLantern, lanternAsLight } from './lanternLight.js';
 import { GEAR } from './gearEffects.js';
+import { canAfford } from './marketStall.js';
 import { inMark } from './monsterBehaviour.js';
 import { doorway, isGreat } from './floorGenerator.js';
 import { beginRun, stepRun, shadowsOf, thingInReach, MOST_DRAUGHTS, STAIRS } from './runRules.js';
 import { idleIntent } from './inputIntent.js';
 
-// The tick each shot stops on, and the last presses before it where they are not the player's own choice.
-const MOMENTS = [
-	{ tick: 782 },
-	{ tick: 15169 },
-	{ tick: 8528, last: [{ satchel: true }, { cell: 4 }] },
-	{ tick: 3448 },
-];
+// The tick each shot stops on: the cover on floor 6, a chain on 3, the market on 5 and the Abbot on 9.
+const MOMENTS = [26914, 10161, 18969, 42913];
+// The player is no machine: it answers a mark only this many seconds after it is drawn (so the quickest lunges land),
+// picks a way to walk every THINK ticks, dodges late, and drinks when two fifths of its health are left.
+const REACTION = 0.5;
+const THINK = 12;
+const LAST_MOMENT = 0.1;
 const EIGHT_WAYS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
 
 export function stageScene(number, seed, heard) {
-	const moment = MOMENTS[number - 1];
-	if (!moment) throw new Error(`there is no shot ${number}`);
-	return playDelve(seed, moment.tick, moment.last, heard);
+	const ticks = MOMENTS[number - 1];
+	if (!ticks) throw new Error(`there is no shot ${number}`);
+	return playDelve(seed, ticks, heard);
 }
 
 // Play a seed for so many ticks. `heard` is told every press just before the rules get it.
-export function playDelve(seed, ticks, last = [], heard = () => {}) {
+export function playDelve(seed, ticks, heard = () => {}) {
 	const run = beginRun(seed);
 	const mind = { way: [0, 0], idle: 0, wait: 0 };
 	for (let tick = 1; tick <= ticks; tick++) {
-		const given = last[last.length - 1 - (ticks - tick)];
-		const press = given ? { ...idleIntent(), ...given } : nextPress(run, mind);
+		const press = nextPress(run, mind);
 		heard(press, run);
 		stepRun(run, press, 1 / 60);
 	}
@@ -45,7 +45,7 @@ function nextPress(run, mind) {
 	const { hero } = run;
 	if (run.monsters.length > 0) fight(run, mind, press);
 	else explore(run, press);
-	if (hero.health < 50 && hero.draughts > 0) press.drink = true;
+	if (hero.health < hero.maxHealth * 0.4 && hero.draughts > 0) press.drink = true;
 	return press;
 }
 
@@ -57,9 +57,9 @@ function explore(run, press) {
 	if (run.satchel) return Object.assign(press, better < 0 ? { satchel: true } : { digit: better + 1 });
 	if (better >= 0) return Object.assign(press, { satchel: true });
 	const near = thingInReach(run);
-	const find = run.loot.filter(({ kind }) => (GEAR[kind] ? hero.bag.length < 6 : kind !== 'draught' || hero.draughts < MOST_DRAUGHTS)).sort((a, b) => gapTo(a, hero) - gapTo(b, hero))[0];
+	const find = run.loot.filter((item) => wants(hero, item)).sort((a, b) => gapTo(a, hero) - gapTo(b, hero))[0];
 	if (find) {
-		press.use = near?.type === 'gear' && run.tick % 20 === 0;
+		press.use = near?.item === find && run.tick % 20 === 0;
 		return walkTo(run, press, find);
 	}
 	if (lantern.state === 'planted') press.lantern = true;
@@ -68,10 +68,18 @@ function explore(run, press) {
 	return walkTo(run, press, door ? doorway(door) : { x: STAIRS.x, y: STAIRS.y + 70 });
 }
 
-// The first door on the way to a room that is new, or back to the stairs when none is.
+// Free gear while the bag has room, and any small find it can use. At the stall: only what it can pay for.
+function wants(hero, item) {
+	const { slot } = GEAR[item.kind] ?? {};
+	if (item.price) return canAfford(hero, item) && (slot ? !hero[slot] : item.kind !== 'draught' || hero.draughts < 3);
+	return slot ? hero.bag.length < 6 : item.kind !== 'draught' || hero.draughts < MOST_DRAUGHTS;
+}
+
+// The first door on the way to, in this order: a stall or a vault it can open, a room that is new, a stall with
+// something it can now pay for, the warden, and the stairs.
 function nextDoor(run) {
 	const { rooms } = run.floor;
-	for (const wanted of [(room) => !room.entered && !isGreat(room), (room) => !room.entered, (room) => room.kind === 'warden']) {
+	for (const wanted of [(room) => !room.entered && ['market', 'vault'].includes(room.kind), (room) => !room.entered && !isGreat(room), (room) => room.kind === 'market' && room !== run.room && room.loot.some((item) => wants(run.hero, item)), (room) => !room.entered, (room) => room.kind === 'warden']) {
 		const queue = [[run.room, null]];
 		const been = new Set([run.room]);
 		for (const [room, first] of queue) {
@@ -102,7 +110,8 @@ function walkTo(run, press, place) {
 		for (const [dx, dy] of EIGHT_WAYS) {
 			const next = [cell[0] + dx, cell[1] + dy];
 			const { x, y } = middle(next);
-			if (been.has(next.join()) || x < 120 || x > 1160 || y < 200 || y > 680 || [[24, 0], [-24, 0], [0, 24], [0, -24]].some(([ox, oy]) => blocks(x + ox, y + oy))) continue;
+			if (been.has(next.join()) || x < 120 || x > 1160 || y < 200 || y > 680) continue;
+				if (next.join() !== home && [[24, 0], [-24, 0], [0, 24], [0, -24]].some(([ox, oy]) => blocks(x + ox, y + oy))) continue;
 			been.add(next.join());
 			queue.push(next);
 			if (next.join() === home && cell !== queue[0]) goal = middle(cell);
@@ -112,21 +121,23 @@ function walkTo(run, press, place) {
 	return Object.assign(press, { aim: { x: place.x, y: place.y }, moveX: key(goal.x - hero.x), moveY: key(goal.y - hero.y) });
 }
 
+const windsUp = (beast) => beast.marks.some((mark) => mark.t > REACTION);
+
 // In a fight: keep off the red, throw so that shadows fall within reach, and cut, winding beasts first.
 function fight(run, mind, press) {
 	const { hero, lantern, monsters, blocks } = run;
 	const { reach, chains } = GEAR[hero.blade];
-	const marks = monsters.flatMap((m) => m.marks);
+	const marks = monsters.flatMap((m) => m.marks).filter((mark) => mark.t > REACTION);
 	const threat = (x, y) => marks.filter((mark) => inMark(mark, { x, y }, 24)).length;
 	const cutsFrom = (x, y, shadows) => cutShadows({ x, y, ax: 1, ay: 0, reach: reach - 6, arc: Math.PI * 2 }, shadows, chains);
 	const near = [...monsters].sort((a, b) => gapTo(a, hero) - gapTo(b, hero))[0];
-	const value = (cuts) => cuts.reduce((sum, { shadow: { owner, light } }) => sum + (light.weak ? 0.5 : 1) * (owner.marks.length > 0 && !owner.braced ? 2 : 1), 0);
+	const value = (cuts) => cuts.reduce((sum, { shadow: { owner, light } }) => sum + (light.weak ? 0.5 : 1) * (windsUp(owner) && !owner.braced ? 2 : 1), 0);
 	press.aim = { x: near.x, y: near.y };
 	const shadows = shadowsOf(run).filter((shadow) => !shadow.light.carried);
 	const danger = threat(hero.x, hero.y);
 	const cuts = cutsFrom(hero.x, hero.y, shadows);
 
-	if (run.tick % 6 === 0 || (danger && !mind.danger)) {
+	if (run.tick % THINK === 0 || (danger && !mind.danger)) {
 		const score = ([x, y]) => {
 			const place = { x: hero.x + x * 70, y: hero.y + y * 70 };
 			if ([[20, 0], [-20, 0], [0, 20], [0, -20]].some(([dx, dy]) => blocks(place.x + dx, place.y + dy))) return -1e6;
@@ -138,18 +149,18 @@ function fight(run, mind, press) {
 	}
 	mind.danger = danger;
 	[press.moveX, press.moveY] = mind.way;
-	if (danger && marks.some((mark) => mark.life - mark.t < 0.16 && inMark(mark, hero, 24))) press.dodge = true;
+	if (danger && marks.some((mark) => mark.life - mark.t < LAST_MOMENT && inMark(mark, hero, 24))) press.dodge = true;
 
 	mind.idle = cuts.length > 0 ? 0 : mind.idle + 1;
 	if (cuts.length > 0) {
 		const pick = cuts.filter((cut) => !cut.from).sort((a, b) => value([b]) - value([a]) || a.shadow.owner.health - b.shadow.owner.health)[0];
 		press.aim = { x: pick.x, y: pick.y };
 		// A beast winding up is worth a short wait: that cut is SEVERED.
-		mind.wait = pick.shadow.owner.marks.length > 0 ? 40 : mind.wait + 1;
+		mind.wait = windsUp(pick.shadow.owner) ? 40 : mind.wait + 1;
 		press.swing = !hero.swing && mind.wait >= 40;
 		if (press.swing) mind.wait = 0;
 	} else if (lantern.state === 'planted' && mind.idle > 45) press.lantern = true;
-	else if (lantern.state === 'carried' && run.tick % 6 === 0) {
+	else if (lantern.state === 'carried' && run.tick % THINK === 0) {
 		let most = 0;
 		for (let i = 0; i < 48; i++) {
 			const [angle, far] = [(i * Math.PI) / 12, i < 24 ? 400 : 240];

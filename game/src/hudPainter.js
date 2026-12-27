@@ -1,7 +1,9 @@
 // Everything laid over the dungeon: vitals, gear bar, minimap, boss bar, satchel, map, floor report and end pages.
 
-import { GEAR, TEMPERS } from './gearEffects.js';
+import { GEAR, FINDS, TEMPERS } from './gearEffects.js';
+import { canAfford } from './marketStall.js';
 import { FLOORS, isGreat } from './floorGenerator.js';
+import { floorObjective } from './floorObjective.js';
 import { thingInReach } from './runRules.js';
 import { INK, box, disc, nib, strokePath } from './roomPainter.js';
 import { paintIcon } from './creaturePainter.js';
@@ -15,6 +17,7 @@ const SLOT = 100;
 const SLOTS = 5;
 const BAR_X = 640 - (SLOT * SLOTS + 32) / 2;
 const BAR_Y = 692;
+const STRIP = { x: 938, y: 738, size: 54 };
 const BAG = { x: 476, y: 550, size: 118, step: 130 };
 let ctx = null;
 
@@ -22,10 +25,13 @@ export function paintHud(canvas, run) {
 	ctx = canvas;
 	if (run.state === 'title') return paintTitle(run);
 	paintVitals(run, 16, 14);
+	const { rooms } = run.floor;
 	panel(1040, 14, 224, 172);
-	box(ctx, BRONZE, 1043, 17, 218, 28);
-	label(`MAP · FL ${run.floorIndex + 1}/${FLOORS.length}`, 1152, 39, 22, '#FFF6DC', 'center', 3);
-	paintFloorPlan(run, 1048, 48, 208, 134, 60);
+	box(ctx, BRONZE, 1043, 17, 218, 30);
+	label(`${rooms.filter((room) => room.entered).length}/${rooms.length} ROOMS`, 1152, 41, 26, '#FFF6DC', 'center', 3);
+	paintFloorPlan(run, 1048, 50, 208, 132, 60);
+	if (!run.satchel) paintFloorPlate(run);
+	paintBagStrip(run);
 	paintBoss(run);
 	paintGearBar(run);
 	if (run.satchel) paintSatchel(run);
@@ -39,8 +45,9 @@ export function paintHud(canvas, run) {
 	else paintTally(run);
 }
 
-// The gear slot under a point on the canvas, 0 to 4, or -1.
+// The gear slot under a point on the canvas, 0 to 4, or -1. The bag strip opens the satchel, as its slot does.
 export function slotAt(x, y) {
+	if (x >= STRIP.x && x < STRIP.x + STRIP.size * 6 && y >= STRIP.y && y < STRIP.y + STRIP.size) return SLOTS - 1;
 	const slot = Math.floor((x - BAR_X) / (SLOT + 8));
 	return y >= BAR_Y && y <= BAR_Y + SLOT && slot >= 0 && slot < SLOTS ? slot : -1;
 }
@@ -96,27 +103,56 @@ function paintSatchel({ hero, satchel }) {
 	note('1-6 or click  wear   ·   I  close', 226, 660);
 }
 
-// The Abbot's bar hangs over the nave. The notch at half is where his crown catches fire.
+// The Abbot's bar hangs under the floor plate. The notch at half is where his crown catches fire.
 function paintBoss(run) {
 	const abbot = run.monsters.find((monster) => monster.kind === 'abbot');
-	if (!abbot || run.state !== 'play') return;
+	if (!abbot || run.state !== 'play' || run.satchel) return;
 	const roused = abbot.phase === 2;
-	panel(332, 10, 696, 116);
-	label('THE UNLIT ABBOT', 680, 63, 58, roused ? '#FF9A3C' : BONE, 'center', 5);
-	bar(352, 78, 656, 34, abbot.health / abbot.maxHealth, roused ? '#FF6A1E' : '#D8343C');
-	box(ctx, BONE, 678, 74, 4, 42);
-	label(roused ? 'PHASE II' : 'PHASE I', 364, 105, 28, '#FFFFFF', 'left', 3);
-	label(abbot.health, 996, 105, 28, '#FFFFFF', 'right', 3);
+	panel(332, 100, 696, 58);
+	bar(342, 108, 676, 42, abbot.health / abbot.maxHealth, roused ? '#E2521A' : '#D8343C');
+	box(ctx, BONE, 678, 104, 4, 50);
+	label(`THE UNLIT ABBOT · PHASE ${roused ? 'II' : 'I'}`, 354, 141, 34, '#FFFFFF', 'left', 5);
+	label(abbot.health, 1008, 141, 34, '#FFFFFF', 'right', 5);
 }
 
-function paintVitals({ hero, lantern, floorIndex }, x, y) {
-	panel(x, y, 304, 112);
+// Where the Hewer is and what comes next, over the north wall.
+function paintFloorPlate(run) {
+	panel(332, 8, 696, 88);
+	const plate = [['FLOOR', 34, STONE], [`${run.floorIndex + 1}/${FLOORS.length}`, 60, WAX], ['·', 40, STONE], [FLOORS[run.floorIndex].name.replace('The ', '').toUpperCase(), 34, BONE]];
+	const widths = plate.map(([text, size]) => {
+		ctx.font = `bold ${size}px ${DISPLAY_FONT}`;
+		return ctx.measureText(text).width;
+	});
+	let x = 680 - (widths.reduce((sum, wide) => sum + wide, 0) + 36) / 2;
+	plate.forEach(([text, size, colour], i) => {
+		label(text, x, 58, size, colour, 'left', 3);
+		x += widths[i] + 12;
+	});
+	label(`▸ ${floorObjective(run)}`, 680, 87, 26, '#FFE3A1', 'center', 3);
+}
+
+// The six bag cells, always in sight at the bottom right.
+function paintBagStrip({ hero }) {
+	for (let i = 0; i < 6; i++) {
+		const [x, y] = [STRIP.x + i * STRIP.size, STRIP.y];
+		const id = hero.bag[i];
+		card(x, y, STRIP.size - 2, STRIP.size - 2, GEAR[id]?.colour);
+		if (id) paintIcon(ctx, id, x + 27, y + 28, 42);
+	}
+	label(`BAG ${hero.bag.length}/6`, STRIP.x + STRIP.size * 6 - 4, STRIP.y - 6, 22, WAX, 'right', 4);
+}
+
+function paintVitals({ hero, lantern }, x, y) {
+	panel(x, y, 304, 134);
 	paintIcon(ctx, 'heart', x + 28, y + 30, 40);
-	bar(x + 56, y + 14, 234, 32, hero.health / hero.maxHealth, '#D8343C');
-	label(`${Math.ceil(hero.health)} / ${hero.maxHealth}`, x + 173, y + 39, 25, '#FFFFFF', 'center', 3);
+	bar(x + 56, y + 14, 234, 34, hero.health / hero.maxHealth, '#D8343C');
+	label(`${Math.ceil(hero.health)} / ${hero.maxHealth}`, x + 173, y + 41, 28, '#FFFFFF', 'center', 3);
 	paintIcon(ctx, 'flame', x + 28, y + 68, 32);
-	bar(x + 56, y + 57, 234, 18, lantern.flame / 100, WAX);
-	label(`${floorIndex + 1}  ${FLOORS[floorIndex].name}`, x + 16, y + 101, 20, BONE, 'left');
+	bar(x + 56, y + 59, 234, 18, lantern.flame / 100, WAX);
+	paintIcon(ctx, 'tallow', x + 28, y + 106, 40);
+	label(hero.tallow, x + 54, y + 120, 40, '#F6E7C2', 'left', 3);
+	paintIcon(ctx, 'key', x + 196, y + 106, 40);
+	label(hero.keys, x + 226, y + 120, 40, hero.keys > 0 ? '#9FE0CC' : '#8C8272', 'left', 3);
 }
 
 // Rooms as chambers joined by corridors, cropped to the part of the lattice in use. Unexplored ones are only dashed.
@@ -147,7 +183,7 @@ function paintFloorPlan(run, x, y, wide, tall, most) {
 		ctx.strokeRect(...place);
 		if (here) {
 			disc(ctx, '#C8323A', cx + (run.hero.x / 1280 - 0.5) * w * 0.42, cy + (run.hero.y / 800 - 0.5) * h * 0.34, h * 0.2);
-		} else if (['vault', 'warden', 'boss', 'forge'].includes(room.kind)) paintIcon(ctx, room.kind, cx, cy, h * 0.46);
+		} else if (['vault', 'warden', 'boss', 'market'].includes(room.kind)) paintIcon(ctx, room.kind, cx, cy, h * 0.46);
 	}
 	ctx.setLineDash([]);
 }
@@ -172,14 +208,8 @@ function paintGearBar(run) {
 		}
 		if (i === 2) box(ctx, 'rgba(14,20,32,0.75)', x + 3, BAR_Y + 3, SLOT - 6, (SLOT - 6) * (hero.charmWait / GEAR.shadestep.cooldown));
 		label('1234I'[i], x + 8, BAR_Y + 24, 22, WAX, 'left', 3);
-		label(name, x + SLOT / 2, BAR_Y + 92, 18, GEAR[icon]?.colour ?? (i === 1 && away ? WAX : BONE), 'center', 3);
+		label(name, x + SLOT / 2, BAR_Y + 92, fitHeadline(ctx, name, 86, 18), GEAR[icon]?.colour ?? (i === 1 && away ? WAX : BONE), 'center', 3);
 	});
-	if (hero.keys > 0) {
-		const x = BAR_X + SLOTS * (SLOT + 8);
-		panel(x, BAR_Y + 30, 74, 70);
-		paintIcon(ctx, 'key', x + 28, BAR_Y + 65, 48);
-		label(hero.keys, x + 60, BAR_Y + 74, 24, BONE, 'center');
-	}
 	ctx.restore();
 }
 
@@ -190,6 +220,10 @@ function paintPrompt(run) {
 	if (near.type === 'gear') {
 		const { name, rule, temper } = GEAR[near.item.kind];
 		text = `E  ${name}: ${TEMPERS[temper]?.rule ?? rule}`;
+	} else if (near.type === 'ware') {
+		const { kind, price } = near.item;
+		text = `${canAfford(run.hero, near.item) ? 'E  buy' : 'Too dear:'} ${(GEAR[kind] ?? FINDS[kind]).name} for ${price} tallow`;
+		if (run.note === 'full') text = 'You can carry no more draughts';
 	} else if (near.type === 'door') {
 		const beyond = run.floor.rooms[near.door.to];
 		const waiting = beyond.roster.length;
@@ -197,7 +231,10 @@ function paintPrompt(run) {
 		else if (beyond.entered) text = 'E  go back';
 		else text = waiting > 0 ? `E  open: ${waiting} shadow${waiting > 1 ? 's' : ''}${isGreat(beyond) ? ', 1 crowned' : ''}` : 'E  open: all still';
 	}
-	note(text, near.x, Math.min(660, near.y + 92), run.note === 'locked' ? '#FF9A8A' : BONE);
+	const low = near.type === 'ware' && near.y > 500; // the front row has room for two words only
+	if (low) text = run.note === 'full' ? 'Belt full' : canAfford(run.hero, near.item) ? 'E  buy' : 'Too dear';
+	const y = low ? near.y - 62 : near.item ? near.y + 126 : Math.min(660, near.y + 92);
+	note(text, near.x, y, run.note === 'locked' || run.note === 'poor' ? '#FF9A8A' : near.type === 'ware' ? WAX : BONE);
 }
 
 // Until the first cut lands, one line at a time teaches the throw and the cut.
@@ -271,11 +308,11 @@ function fitted(text, x, y, width, most, colour) {
 }
 
 function note(text, x, y, colour = BONE) {
-	ctx.font = `bold 21px ${DISPLAY_FONT}`;
+	ctx.font = `bold 26px ${DISPLAY_FONT}`;
 	const wide = ctx.measureText(text).width + 32;
 	const left = Math.max(12, Math.min(1268 - wide, x - wide / 2));
-	panel(left, y - 28, wide, 40);
-	label(text, left + wide / 2, y, 21, colour, 'center');
+	panel(left, y - 31, wide, 44);
+	label(text, left + wide / 2, y, 26, colour, 'center');
 }
 
 function dim() {

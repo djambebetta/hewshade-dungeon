@@ -4,6 +4,7 @@
 import { gapTo, castShadow, shadowPoint } from './shadowCutting.js';
 import { newLantern, throwLantern, recallLantern, stepLantern, lanternAsLight, feedFlame } from './lanternLight.js';
 import { GEAR, FINDS, swingBlade, stepThroughShadow } from './gearEffects.js';
+import { tallowFrom, layWares, buyWare } from './marketStall.js';
 import { spawnMonster, stepMonster, abbotLights } from './monsterBehaviour.js';
 import { FLOORS, digFloor, seededRandom, roomBlocks, doorway, oppositeSide, standingPlaces } from './floorGenerator.js';
 import { newHero, moveHero, startDodge, aimHero, hurtHero, drinkDraught } from './heroMovement.js';
@@ -138,8 +139,8 @@ export function enterRoom(run, roomId, side = null) {
 	}
 }
 
-export function dropLoot(run, kind, x, y, pair = 0) {
-	run.loot.push({ kind, x, y, pair, age: 0 });
+export function dropLoot(run, kind, x, y, price = 0) {
+	run.loot.push({ kind, x, y, price, age: 0 });
 }
 
 // A fight room's prizes lie in plain sight while the beasts guard them.
@@ -151,14 +152,14 @@ function stockRoom(run) {
 	standingPlaces(run.room, finds.length, run.hero, run.rand).forEach((place, i) => dropLoot(run, finds[i], place.x, place.y));
 }
 
-function newGear(run, slot, notBase = null) {
+function newGear(run, slot) {
 	const { hero } = run;
 	const owned = [hero.blade, hero.lens, ...hero.bag, ...run.loot.map((item) => item.kind)];
 	const fresh = Object.keys(GEAR).filter((id) => {
 		const gear = GEAR[id];
-		return gear.slot === slot && !owned.includes(id) && (slot === 'lens' || (gear.temper && gear.base !== notBase));
+		return gear.slot === slot && !owned.includes(id) && (slot === 'lens' || gear.temper);
 	});
-	return fresh[Math.floor(run.rand() * fresh.length)] ?? 'waxheart';
+	return fresh[Math.floor(run.rand() * fresh.length)] ?? 'draught';
 }
 
 export function thingInReach(run) {
@@ -169,7 +170,7 @@ export function thingInReach(run) {
 		const gap = Math.hypot(x - hero.x, y - hero.y);
 		if (gap < reach) near.push({ type, x, y, gap, ...more });
 	};
-	for (const item of run.loot) if (GEAR[item.kind]) consider('gear', item.x, item.y, 84, { item });
+	for (const item of run.loot) if (GEAR[item.kind] || item.price) consider(item.price ? 'ware' : 'gear', item.x, item.y, 84, { item });
 	for (const door of run.room.doors) {
 		const place = doorway(door);
 		consider('door', place.x, place.y, 100, { door });
@@ -196,7 +197,7 @@ function strike(run) {
 		run.hitStop = Math.max(run.hitStop, 0.045);
 		run.shake = Math.max(run.shake, 3);
 		announceOnce(run, 'cut', ['THROW THE LANTERN', 'CUT THE SHADOW']);
-		if (cuts >= 3) announceOnce(run, `chain${cuts}`, [`ONE CUT, ${COUNT_WORDS[Math.min(9, cuts)]} SHADOWS`]);
+		if (cuts >= 3) announceOnce(run, `chain${cuts}/${run.floorIndex}`, [`ONE CUT, ${COUNT_WORDS[Math.min(9, cuts)]} SHADOWS`]);
 	}
 	return hits;
 }
@@ -311,6 +312,7 @@ function applyHit(run, hit) {
 		run.hitStop = 0.09;
 		run.shake = 7;
 		floorTally.severed += 1;
+		monster.severed = true;
 	}
 	if (byShadow) {
 		monster.flash = 0.14;
@@ -329,9 +331,11 @@ function applyHit(run, hit) {
 		addEffect(run, 'chips', { x: monster.x - hero.aimX * monster.r, y: monster.y - monster.h * 0.35, angle: Math.atan2(-hero.aimY, -hero.aimX), life: 0.35 });
 		if (monster.kind === 'kilnback') hurt(run, 4, monster.x, monster.y);
 	}
+	// Numbers stand over the head, or beside the Abbot's, which reaches the wall.
 	const top = Math.max(230, monster.y - monster.h - 14);
-	if (severed) popText(run, monster.x, top, `-${damage}`, 'severed', 1.1);
-	else if (damage > 0) popText(run, monster.x, top, ...(byShadow ? [`-${damage}`, 'shadow', 0.9] : [`${damage}`, 'body', 0.6]));
+	const x = monster.x + (monster.kind === 'abbot' ? 170 * (hero.x < monster.x ? 1 : -1) : 0);
+	if (severed) popText(run, x, top, `-${damage}`, 'severed', 1.1);
+	else if (damage > 0) popText(run, x, top, ...(byShadow ? [`-${damage}`, 'shadow', 0.9] : [`${damage}`, 'body', 0.6]));
 	wound(run, monster, damage, byShadow);
 }
 
@@ -345,7 +349,7 @@ function smoulder(run, monster, dt) {
 }
 
 function wound(run, monster, damage, byShadow) {
-	const { floorTally } = run;
+	const { floorTally, hero } = run;
 	monster.health -= damage;
 	if (monster.health > 0) return;
 	run.monsters = run.monsters.filter((other) => other !== monster);
@@ -354,36 +358,49 @@ function wound(run, monster, damage, byShadow) {
 		floorTally.byShadow += 1;
 		feedFlame(run.lantern, 6);
 	}
+	const tallow = tallowFrom(monster, byShadow);
+	hero.tallow += tallow;
+	addEffect(run, 'tallow', { x: monster.x, y: monster.y, text: `+${tallow}`, life: 1 });
 	run.room.husks.push({ kind: monster.kind, x: monster.x, y: monster.y, size: monster.size, warden: monster.warden, face: monster.face });
 	addEffect(run, 'burst', { x: monster.x, y: monster.y - monster.h * 0.4, r: monster.r, life: 0.7 });
 	if (run.rand() < 0.06) dropLoot(run, 'draught', monster.x, monster.y);
 }
 
 function clearRoom(run) {
-	const { room, hero } = run;
+	const { room } = run;
 	room.cleared = true;
 	const { kind } = room;
-	if (kind === 'forge') {
-		const { base = 'billhook' } = GEAR[hero.blade];
-		dropLoot(run, newGear(run, 'blade', base), 500, 430, 1);
-		dropLoot(run, hero.charm ? newGear(run, 'blade', base) : 'shadestep', 780, 430, 1);
-		announceOnce(run, `forge${run.floorIndex}`, ['TAKE ONE, LEAVE ONE']);
-	} else if (kind === 'vault') {
+	if (kind === 'market') openStall(run);
+	else if (kind === 'vault') {
 		scatter(run, [newGear(run, 'blade'), 500, 440], [newGear(run, 'lens'), 780, 440], ['whetstone', 590, 330], ['waxheart', 690, 330]);
 	} else if (kind === 'warden') {
 		scatter(run, [newGear(run, 'lens'), 420, 440], [newGear(run, 'blade'), 860, 440], ['waxheart', 540, 500], ['draught', 740, 500], ['whetstone', 640, 540]);
 		announce(run, ['THE STAIRS STAND OPEN']);
 	} else if (kind === 'boss') endRun(run, 'won');
-	else if (run.floorIndex === FLOORS.length - 1) dropLoot(run, 'draught', 760, 440);
+}
+
+// The Chandler lays out a blade, a lens, a charm until the Hewer has one, and small finds.
+function openStall(run) {
+	const lens = newGear(run, 'lens');
+	const kinds = [newGear(run, 'blade'), run.hero.charm ? 'draught' : 'shadestep', GEAR[lens] ? lens : 'waxheart', 'whetstone', 'waxheart'];
+	for (const { kind, x, y, price } of layWares(kinds, run.floorIndex)) dropLoot(run, kind, x, y, price);
+	announce(run, ['THE CHANDLER TRADES IN TALLOW']);
 }
 
 const scatter = (run, ...finds) => finds.forEach(([kind, x, y]) => dropLoot(run, kind, x, y));
 
 function useThing(run, near) {
 	const { hero } = run;
-	if (near.type === 'gear') {
-		const { item } = near;
-		run.loot = run.loot.filter((other) => other !== item && !(item.pair && other.pair === item.pair));
+	const { item } = near;
+	if (near.type === 'ware' && item.kind === 'draught' && hero.draughts >= MOST_DRAUGHTS) {
+		run.note = 'full';
+	} else if (near.type === 'ware' && !buyWare(hero, item)) {
+		run.note = 'poor';
+	} else if (item && !GEAR[item.kind]) {
+		gainFind(run, item);
+		run.loot = run.loot.filter((other) => other !== item);
+	} else if (item) {
+		run.loot = run.loot.filter((other) => other !== item);
 		const { slot } = GEAR[item.kind];
 		if (hero[slot] && hero.bag.length < BAG_CELLS) hero.bag.push(hero[slot]);
 		else if (hero[slot]) dropLoot(run, hero[slot], item.x, item.y);
@@ -426,23 +443,27 @@ function openDoor(run, door) {
 function takeSmallFinds(run) {
 	const { hero } = run;
 	for (const item of run.loot) {
-		if (GEAR[item.kind] || item.age < 0.3 || gapTo(item, hero) > 40 || (item.kind === 'draught' && hero.draughts >= MOST_DRAUGHTS)) continue;
+		if (GEAR[item.kind] || item.price || item.age < 0.3 || gapTo(item, hero) > 40 || (item.kind === 'draught' && hero.draughts >= MOST_DRAUGHTS)) continue;
 		item.taken = true;
-		if (item.kind === 'draught') hero.draughts += 1;
-		if (item.kind === 'key') hero.keys += 1;
-		if (item.kind === 'whetstone') {
-			hero.whetstones += 1;
-			hero.sharpness += 0.1;
-		}
-		if (item.kind === 'waxheart') {
-			hero.waxhearts += 1;
-			hero.maxHealth += 10;
-			hero.health = Math.min(hero.maxHealth, hero.health + 30);
-		}
-		if (item.pair) run.loot.forEach((other) => { other.taken = other.taken || other.pair === item.pair; });
-		popText(run, item.x, item.y - 60, FINDS[item.kind].gain, 'find', 1.2);
+		gainFind(run, item);
 	}
 	if (run.loot.some((item) => item.taken)) run.loot = run.loot.filter((item) => !item.taken);
+}
+
+function gainFind(run, { kind, x, y }) {
+	const { hero } = run;
+	if (kind === 'draught') hero.draughts = Math.min(MOST_DRAUGHTS, hero.draughts + 1);
+	if (kind === 'key') hero.keys += 1;
+	if (kind === 'whetstone') {
+		hero.whetstones += 1;
+		hero.sharpness += 0.05;
+	}
+	if (kind === 'waxheart') {
+		hero.waxhearts += 1;
+		hero.maxHealth += 5;
+		hero.health = Math.min(hero.maxHealth, hero.health + 10);
+	}
+	popText(run, x, y - 60, FINDS[kind].gain, 'find', 1.2);
 }
 
 function walkThroughDoors(run) {

@@ -9,15 +9,17 @@ const { castShadow, gapTo, shadowPoint } = await load('shadowCutting');
 const { lanternAsLight, newLantern, throwLantern, stepLantern, throwPoint } = await load('lanternLight');
 const { GEAR, TEMPERS, swingBlade } = await load('gearEffects');
 const { MONSTERS, spawnMonster, inMark, abbotLights } = await load('monsterBehaviour');
+const { tallowFrom, priceOf, canAfford } = await load('marketStall');
+const { floorObjective } = await load('floorObjective');
 const { FLOORS, digFloor, pillarSquares, roomBlocks, seededRandom } = await load('floorGenerator');
 const { newHero } = await load('heroMovement');
-const { beginRun, enterRoom, stepRun, dropLoot, lightsOf, shadowsOf } = await load('runRules');
+const { beginRun, enterRoom, stepRun, dropLoot, lightsOf, shadowsOf, thingInReach } = await load('runRules');
 const { stageScene, playDelve } = await load('floorVignettes');
 const { idleIntent } = await load('inputIntent');
 
-const FILES = ['main', 'shadowCutting', 'lanternLight', 'gearEffects', 'monsterBehaviour', 'floorGenerator', 'heroMovement',
+const FILES = ['main', 'shadowCutting', 'lanternLight', 'gearEffects', 'marketStall', 'monsterBehaviour', 'floorGenerator', 'floorObjective', 'heroMovement',
   'runRules', 'roomPainter', 'creaturePainter', 'lightAndShadowPainter', 'hudPainter', 'inputIntent', 'floorVignettes'].map((name) => `${name}.js`);
-const MAX_BYTES = 128_000;
+const MAX_BYTES = 150_000;
 const TICK = 1 / 60;
 const openRoom = (x, y) => x < 80 || x > 1200 || y < 160 || y > 720;
 const idle = { moveX: 0, moveY: 0 };
@@ -94,22 +96,23 @@ const shots = shotList.map(({ name, query }) => {
   const seed = Number(asked.get('seed'));
   return { name, seed, presses, run: stageScene(Number(asked.get('shot')), seed, (press) => presses.push(structuredClone(press))) };
 });
+must(FLOORS.length === 9, `${FLOORS.length} floors`);
 const cutsIn = (run) => run.fx.filter((effect) => effect.kind === 'cut' && effect.age < 0.3);
 
-check('3. shot 4: one Harrow cut takes five shadows, by its arc and by chain', () => {
-  const { run } = shots[3];
+check('3. shot 2: one Harrow cut takes five shadows in a hall, by its arc and by chain', () => {
+  const { run } = shots[1];
   const cuts = cutsIn(run);
-  must(run.floorIndex === 1 && run.banner?.lines[0] === 'ONE CUT, FIVE SHADOWS', `floor ${run.floorIndex + 1}, headline ${run.banner?.lines}`);
+  must(run.floorIndex === 2 && run.room.template === 'hall' && run.banner?.lines[0] === 'ONE CUT, FIVE SHADOWS', `floor ${run.floorIndex + 1}, ${run.room.template}, headline ${run.banner?.lines}`);
   must(GEAR[run.hero.blade].chains, `the blade is a ${run.hero.blade}`);
   must(cuts.length >= 5 && cuts.some((cut) => cut.chained), `${cuts.length} cuts`);
-  must(run.room.braziers.length === 2, 'two braziers should burn');
+  must(run.hero.health < run.hero.maxHealth, 'the Hewer is untouched');
   return `${cuts.length} cuts in the air, ${cuts.filter((cut) => cut.chained).length} by chain, ${new Set(shadowsOf(run).map((shadow) => shadow.light)).size} lights casting shadows`;
 });
 
-check('4. 50 seeds x 4 floors: connected, key reachable, stairs reachable', () => {
+check('4. 50 seeds x 9 floors: connected, key reachable, stairs reachable', () => {
   let rooms = 0;
   for (let seed = 1; seed <= 50; seed += 1) {
-    for (let index = 0; index < 4; index += 1) {
+    for (let index = 0; index < FLOORS.length; index += 1) {
       const floor = digFloor(seed, index);
       const where = `seed ${seed} floor ${index + 1}`;
       const walk = (haveKey) => {
@@ -120,17 +123,17 @@ check('4. 50 seeds x 4 floors: connected, key reachable, stairs reachable', () =
       must(floor.rooms.length === FLOORS[index].rooms, `${where} has ${floor.rooms.length} rooms`);
       must(walk(true).length === floor.rooms.length, `${where} is not connected`);
       must(walk(false).includes(floor.stairsRoom), `${where}: stairs or boss out of reach`);
-      if (index < 3) {
-        must(walk(false).includes(floor.keyRoom), `${where}: key out of reach`);
-        must(!walk(false).includes(floor.vaultRoom), `${where}: the vault is not locked`);
-      }
+      must(walk(false).includes(floor.keyRoom), `${where}: key out of reach`);
+      must(!walk(false).includes(floor.vaultRoom), `${where}: the vault is not locked`);
+      must(floor.rooms.filter((room) => room.kind === 'market').length === 1 && walk(false).includes(floor.rooms.find((room) => room.kind === 'market').id), `${where}: no market in reach`);
+      must((floor.rooms[floor.stairsRoom].kind === 'boss') === (index === 8), `${where}: the Abbot waits on the wrong floor`);
       rooms += floor.rooms.length;
     }
   }
-  return `200 floors, ${rooms} rooms`;
+  return `450 floors, ${rooms} rooms`;
 });
 
-check('5. source under 128,000 bytes, 14 modules and the page, imported in directive order', () => {
+check('5. source under 150,000 bytes, 16 modules and the page, imported in directive order', () => {
   const all = [];
   const visit = (dir) => readdirSync(dir).forEach((name) => (statSync(join(dir, name)).isDirectory() ? visit(join(dir, name)) : all.push(join(dir, name))));
   visit(gameDir);
@@ -149,7 +152,7 @@ check('5. source under 128,000 bytes, 14 modules and the page, imported in direc
 check('6. every beast starts on open floor and in full number', () => {
   let beasts = 0;
   for (let seed = 1; seed <= 100; seed += 1) {
-    for (let index = 0; index < 4; index += 1) {
+    for (let index = 0; index < FLOORS.length; index += 1) {
       const run = beginRun(seed, index);
       for (const room of run.floor.rooms.filter((r) => r.roster.length > 0)) {
         enterRoom(run, room.id, room.doors[0].side);
@@ -307,18 +310,23 @@ check('11. a throw leaves a trail from the hand to the landing, which fades, and
   return 'set at 2 s, on the true flight path, gone by itself, by recall and by door';
 });
 
-check('12. shots 1, 2 and 3 show what they claim, all made by the rules', () => {
-  const [cover, boss, satchel] = shots.map((shot) => shot.run);
-  must(cover.floorIndex === 0 && cover.monsters.length >= 4 && cover.monsters.every((m) => m.wait <= 0), 'the cover needs four beasts awake');
-  must(cover.fx.some((e) => e.tone === 'severed' && e.text === '-60'), 'the cover needs a SEVERED cut');
+check('12. shots 1, 3 and 4 show what they claim, all made by the rules', () => {
+  const [cover, , market, boss] = shots.map((shot) => shot.run);
+  const share = ({ hero }) => hero.health / hero.maxHealth;
+  const explored = cover.floor.rooms.filter((room) => room.entered).length;
+  must(cover.floorIndex === 5 && cover.monsters.length >= 4 && new Set(cover.monsters.map((m) => m.kind)).size >= 3, 'the cover needs four beasts of three kinds on floor 6');
+  must(share(cover) >= 0.5 && share(cover) <= 0.8, `cover health ${share(cover)}`);
+  must(explored >= 8 && cover.hero.tallow > 50 && cover.hero.charm && cover.hero.bag.length >= 4 && !cover.banner, 'the cover needs 8 rooms, tallow, a charm, a bag and no headline');
+  must(cover.fx.some((e) => e.tone === 'severed') && cover.monsters.some((m) => m.marks.length > 0), 'the cover needs a SEVERED cut and a telegraph');
   must(cover.lantern.state === 'planted' && cover.lantern.throwTrailTimer > 0.5, 'the throw no longer glows at full strength');
-  must(cover.monsters.some((m) => m.marks.length > 0) && cover.loot.some((item) => GEAR[item.kind]), 'the cover needs a telegraph and gear on the floor');
-  must(!cover.room.doors.some((door) => door.side === 'north'), 'a door would stand behind the title');
+  const wares = market.loot.filter((item) => item.price);
+  const near = thingInReach(market);
+  must(market.floorIndex === 4 && market.room.kind === 'market' && wares.length === 5 && near?.type === 'ware' && canAfford(market.hero, near.item), 'the market shot needs five wares and one in reach that can be bought');
   const abbot = boss.monsters.find((m) => m.kind === 'abbot');
-  must(boss.floorIndex === 3 && abbot?.phase === 2 && abbot.marks.length === 5 && cutsIn(boss).length > 0, 'the boss shot needs the Abbot mid-attack in phase 2');
-  must(satchel.satchel && satchel.floorIndex === 2 && satchel.hero.bag.length === 6 && satchel.hero.lens && satchel.hero.charm, 'the satchel must be open and full');
-  must(GEAR[satchel.hero.bag[satchel.satchel.pick]].damage > GEAR[satchel.hero.blade].damage, 'the picked blade should compare well');
-  return `cover ${cover.monsters.length} beasts, Abbot at ${abbot.health} of ${abbot.maxHealth}, bag: ${satchel.hero.bag.join(', ')}`;
+  const left = abbot.health / abbot.maxHealth;
+  must(boss.floorIndex === 8 && abbot.phase === 2 && abbot.marks.length >= 5 && left >= 0.35 && left <= 0.5, 'the boss shot needs the Abbot mid-attack in phase 2');
+  must(share(boss) >= 0.4 && share(boss) <= 0.7, `boss shot health ${share(boss)}`);
+  return `cover ${cover.monsters.length} beasts, ${explored} rooms, ${cover.hero.tallow} tallow; ${wares.length} wares; Abbot at ${abbot.health} of ${abbot.maxHealth}`;
 });
 
 check('13. SEVERED: a cut during the wind-up deals double and ends the attack, before or after it does not', () => {
@@ -438,7 +446,7 @@ check('16. three lantern lenses change the light the Hewer throws', () => {
 check('17. wall braziers: a second light with a second shadow, cut for half, even with the lantern in hand', () => {
   let hung = 0;
   for (let seed = 1; seed <= 50; seed += 1) {
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       for (const room of digFloor(seed, index).rooms) {
         must(room.braziers.length > 0, `seed ${seed} floor ${index + 1}: a ${room.kind} room has no brazier`);
         for (const { x, y } of room.braziers) must(!roomBlocks(room)(x, y), 'a brazier hangs in stone');
@@ -456,11 +464,11 @@ check('17. wall braziers: a second light with a second shadow, cut for half, eve
   aim(hero, 740, 440);
   const [hit] = swingBlade('billhook', hero, run.monsters, [brazier]);
   must(hit?.kind === 'shadow' && hit.damage === 12, `a brazier's shadow gave ${hit?.kind} ${hit?.damage}`);
-  return `${hung} braziers on 150 floors; 2 lights, 2 shadows, 12 damage by the weak one`;
+  return `${hung} braziers on 400 floors; 2 lights, 2 shadows, 12 damage by the weak one`;
 });
 
 check('18. the Abbot, phase 2: at half health he wakes, calls two Gnarls, lights a second lamp and tolls', () => {
-  const run = beginRun(5, 3);
+  const run = beginRun(5, 8);
   run.state = 'play';
   enterRoom(run, run.floor.stairsRoom, 'south');
   const [abbot] = run.monsters;
@@ -563,19 +571,19 @@ check('20. no scene is set by hand: the scripted player only presses keys', () =
   return `${shots.reduce((sum, shot) => sum + shot.presses.length, 0)} ticks of presses, each one a person could make`;
 });
 
-check('21. the whole game can be won: the scripted player goes from the title page past the Abbot', () => {
+check('21. all nine floors can be won: the scripted player goes from the title page past the Abbot', () => {
   const ends = [2, 7, 11].map((seed) => {
     let end = null;
     const over = new Error('over');
     try {
-      playDelve(seed, 30_000, [], (press, run) => {
+      playDelve(seed, 80_000, (press, run) => {
         end = run;
         if (run.state === 'won' || run.state === 'dead') throw over;
       });
     } catch (error) {
       if (error !== over) throw error;
     }
-    must(end.state === 'won', `seed ${seed}: ${end.state} on floor ${end.floorIndex + 1} at tick ${end.tick}`);
+    must(end.state === 'won' && end.floorIndex === 8, `seed ${seed}: ${end.state} on floor ${end.floorIndex + 1} at tick ${end.tick}`);
     return `seed ${seed} in ${Math.round(end.tick / 60)} s, ${end.tally.severed} severed`;
   });
   return ends.join('; ');
@@ -583,7 +591,7 @@ check('21. the whole game can be won: the scripted player goes from the title pa
 
 check('22. every page and every icon paints', () => {
   const ctx = recordingCanvas(drawn).getContext('2d');
-  for (const kind of [...Object.keys(GEAR), 'lantern', 'satchel', 'whetstone', 'waxheart', 'draught', 'key', 'forge', 'vault', 'warden', 'boss', 'heart', 'flame']) paintIcon(ctx, kind, 0, 0, 64);
+  for (const kind of [...Object.keys(GEAR), 'lantern', 'satchel', 'whetstone', 'waxheart', 'draught', 'key', 'tallow', 'market', 'vault', 'warden', 'boss', 'heart', 'flame']) paintIcon(ctx, kind, 0, 0, 64);
   const run = beginRun(3);
   frameOf(run);
   stepRun(run, { ...idle, confirm: true }, TICK);
@@ -595,6 +603,49 @@ check('22. every page and every icon paints', () => {
   run.satchel = null;
   for (const state of ['report', 'dead', 'won']) frameOf(Object.assign(run, { state }));
   return `${Object.keys(GEAR).length} pieces of gear, title, map, empty satchel, report and both ends`;
+});
+
+check('23. the market: tallow is earned by how a beast falls, wares are bought only when it covers the price', () => {
+  const beast = { severed: false };
+  must(tallowFrom(beast, false) === 2 && tallowFrom(beast, true) === 4 && tallowFrom({ severed: true }, true) === 8, 'tallow must be 2, 4 and 8');
+  const fight = stagedFight([['gnarl', 560, 440]]);
+  Object.assign(fight.monsters[0], { health: 1 });
+  Object.assign(fight.hero, { x: 500, y: 440 });
+  for (let i = 0; i < 15; i += 1) stepRun(fight, { ...idle, aim: { x: 560, y: 440 }, swing: i === 0 }, TICK);
+  must(fight.hero.tallow === 2, `a body kill paid ${fight.hero.tallow}`);
+  const run = beginRun(9);
+  run.state = 'play';
+  enterRoom(run, run.floor.rooms.find((room) => room.kind === 'market').id);
+  must(run.loot.length === 5 && run.loot.every((item) => item.price > 0), 'the stall must lay out five priced wares');
+  const ware = run.loot.find((item) => item.kind === 'whetstone');
+  const act = (intent = {}) => stepRun(run, { ...idle, aim: { x: 640, y: 200 }, ...intent }, TICK);
+  Object.assign(run.hero, { x: ware.x, y: ware.y, tallow: ware.price - 1 });
+  for (let i = 0; i < 60; i += 1) act();
+  must(run.loot.includes(ware) && run.hero.whetstones === 0, 'a priced ware was picked up by walking over it');
+  act({ use: true });
+  must(run.note === 'poor' && run.loot.includes(ware) && run.lantern.state === 'carried', 'a ware was sold for too little');
+  run.hero.tallow = ware.price + 5;
+  act({ use: true });
+  must(run.hero.tallow === 5 && run.hero.whetstones === 1 && !run.loot.includes(ware), 'the sale went wrong');
+  must(priceOf('whetstone', 8) > priceOf('whetstone', 0), 'prices must rise with the floors');
+  return '2, 4 and 8 tallow; never by walking, refused one short, exact change at the price';
+});
+
+check('24. the objective line follows the floor: key, vault, warden, stairs', () => {
+  const run = beginRun(9);
+  const said = [floorObjective(run)];
+  run.floor.rooms[run.floor.keyRoom].cleared = true;
+  said.push(floorObjective(run));
+  run.hero.keys = 1;
+  said.push(floorObjective(run));
+  for (const room of run.floor.rooms) for (const door of room.doors) door.locked = false;
+  said.push(floorObjective(run));
+  run.room = run.floor.rooms[run.floor.stairsRoom];
+  said.push(floorObjective(run));
+  run.room.cleared = true;
+  said.push(floorObjective(run));
+  must(said.join() === 'Find the vault key,Pick up the vault key,Open the vault with your key,Find and break the crowned warden,Break the crowned warden,Take the stairs down', said.join());
+  return said.join(' > ');
 });
 
 console.log(failures === 0 ? '\n100% PASS' : `\n${failures} FAILED`);

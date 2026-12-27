@@ -16,7 +16,7 @@ export function newHero(x, y) {
 		x, y, vx: 0, vy: 0, r: 18, h: 104, health: 100, maxHealth: 100,
 		aimX: 1, aimY: 0, face: 1, gait: 0, dodge: 0, dodgeX: 0, dodgeY: 0, dodgeWait: 0, safe: 0, flash: 0,
 		swing: null, swingWish: 0, charmWait: 0, blade: 'billhook', lens: null, charm: null, bag: [],
-		draughts: 2, keys: 0, whetstones: 0, waxhearts: 0, sharpness: 1,
+		draughts: 2, keys: 0, tallow: 0, whetstones: 0, waxhearts: 0, sharpness: 1,
 	};
 }
 

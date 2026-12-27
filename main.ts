@@ -5,11 +5,12 @@
 // vendored make.fun library. HEWSHADE is a top-down dungeon crawler with one rule: bodies are armour,
 // shadows are flesh. Throw your lantern past a beast, its shadow swings round toward you, and you cut
 // the shadow. Cut it while the beast winds up and the blow is SEVERED: double damage, attack cancelled.
-// Four seeded floors, five beasts, three blades with three tempers, three lantern lenses, a satchel, wall
-// braziers that cast second shadows, a warden on every stair and the two-phase Unlit Abbot at the bottom, all
-// drawn in code on one 2D canvas. The screenshots are not live human play: each is one tick of a complete
-// delve, played from its seed's title page by a scripted player that only presses keys (?shot=1 to ?shot=4, listed
-// in shots.json). The ticks were chosen; nothing on screen was set. scripts/ruleTest.mjs replays every one.
+// Nine seeded floors of seven to ten rooms, five beasts, three blades with three tempers, three lantern lenses, a
+// satchel, tallow to spend at a market stall on every floor, a locked vault and its key, wall braziers that cast
+// second shadows, a warden on every stair and the two-phase Unlit Abbot on the ninth floor, all drawn in code on one
+// 2D canvas. The screenshots are not live human play: each is one tick of a delve, played from its seed's title page
+// by a scripted player that only presses keys, with human-speed reactions: it answers an attack half a second after
+// the mark appears (?shot=1 to ?shot=4, listed in shots.json). The ticks were chosen; nothing on screen was set. scripts/ruleTest.mjs replays every one.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
