@@ -24,7 +24,7 @@ export function spawnMonster(kind, x, y, floor, warden = false) {
 		kind, warden, size, x, y, r: base.r * size, h: base.h * size, health, maxHealth: health,
 		damage: Math.round(base.damage * floor.damage), speed: base.speed, armoured: Boolean(base.armoured),
 		mind: 'walk', clock: 0, wait: 0.8, pinned: 0, stunned: 0, flash: 0, recoil: 0, gait: x * 0.01, face: -1,
-		marks: [], ux: 0, uy: 0, sidestep: 0, lampAngle: 0, lampX: x, lampY: y,
+		marks: [], ux: 0, uy: 0, sidestep: 0, burn: 0, burnClock: 0, phase: 1, braced: false, lampAngle: 0,
 	};
 }
 
@@ -32,7 +32,11 @@ export function spawnMonster(kind, x, y, floor, warden = false) {
 export function stepMonster(m, room, dt) {
 	m.flash = Math.max(0, m.flash - dt);
 	m.recoil = Math.max(0, m.recoil - dt * 6);
-	if (m.kind === 'abbot') swingLamp(m, dt);
+	if (m.kind === 'abbot' && m.phase === 1 && m.health <= m.maxHealth / 2) {
+		Object.assign(m, { phase: 2, mind: 'wake', clock: 1.1, marks: [], braced: false, pinned: 0 });
+		room.wake(m);
+	}
+	if (m.kind === 'abbot') m.lampAngle += dt * (m.phase === 2 ? 1 : 0.7);
 	if (m.wait > 0) {
 		m.wait -= dt;
 		return;
@@ -55,9 +59,20 @@ export function stepMonster(m, room, dt) {
 	MINDS[m.kind](m, room, dt);
 }
 
-// The Abbot's own lamp is a second light that sweeps his shadow round. Cuts on that shadow deal half.
-export function abbotLight(m) {
-	return { x: m.lampX, y: m.lampY, radius: 460, carried: false, weak: true };
+// The Abbot's own lamp is a second light that sweeps his shadow round; in his second phase he has two.
+// Cuts on a shadow thrown by a lamp or a brazier deal half.
+export function abbotLights(m) {
+	return [0, Math.PI].slice(0, m.phase).map((turn) => ({
+		x: m.x + Math.cos(m.lampAngle + turn) * 190, y: m.y + Math.sin(m.lampAngle + turn) * 130, radius: 460, carried: false, weak: true,
+	}));
+}
+
+// Would this mark strike a body at p, give or take `slack` pixels?
+export function inMark(mark, p, slack = 0) {
+	if (mark.kind === 'circle') return gapTo(p, mark) < mark.r + slack;
+	const along = (p.x - mark.x) * mark.ux + (p.y - mark.y) * mark.uy;
+	const across = (p.y - mark.y) * mark.ux - (p.x - mark.x) * mark.uy;
+	return along > -slack && along < mark.long + slack && Math.abs(across) < mark.wide / 2 + slack;
 }
 
 export function slideBody(body, dx, dy, blocks, foot = Math.min(24, body.r)) {
@@ -120,7 +135,7 @@ function stepStilter(m, room, dt) {
 	if (d < 230 && !last) walkTo(m, room, m.x * 2 - hero.x, m.y * 2 - hero.y, dt);
 	else if (d > 360) walkTo(m, room, hero.x, hero.y, dt);
 	else if (m.mind === 'walk') {
-		m.marks = [circleMark(hero.x + hero.vx * 0.25, hero.y + hero.vy * 0.25, 54, 0.95)];
+		m.marks = [circleMark(hero.x + hero.vx * 0.25, hero.y + hero.vy * 0.25, 64, 0.95)];
 		m.mind = 'throw';
 		m.clock = 0.95;
 	}
@@ -169,32 +184,30 @@ function stepStitcher(m, room, dt) {
 	m.clock = 0.5;
 }
 
+// The Abbot, phase one: three slams, one under the hero. At half health his crown catches fire, he calls two
+// Gnarls and hangs a second lamp; from then on every other blow is the Toll, six spokes with safe ground between.
 function stepAbbot(m, room, dt) {
-	if (m.mind === 'slam') {
+	if (m.mind === 'slam' || m.mind === 'toll') {
 		if (m.clock > 0) return;
 		landMarks(m, room);
-		room.shake(5);
-		rest(m, 1.5 + 0.7 * (m.health / m.maxHealth));
-		return;
-	}
-	if (m.mind === 'rest') {
-		walkTo(m, room, 640, 430, dt);
-		return;
-	}
-	const { hero, rand } = room;
-	m.marks = [circleMark(hero.x, hero.y, 92, 1)];
-	const extra = m.health < m.maxHealth / 2 ? 4 : 2;
-	for (let i = 0; i < extra; i += 1) {
-		m.marks.push(circleMark(150 + rand() * 980, 230 + rand() * 420, 92, 1));
-	}
-	m.mind = 'slam';
-	m.clock = 1;
-}
-
-function swingLamp(m, dt) {
-	m.lampAngle += dt * (0.65 + 0.35 * (1 - m.health / m.maxHealth));
-	m.lampX = m.x + Math.cos(m.lampAngle) * 190;
-	m.lampY = m.y + Math.sin(m.lampAngle) * 130;
+		room.shake(m.mind === 'toll' ? 8 : 5);
+		m.braced = false;
+		rest(m, m.phase === 2 ? 1.2 : 1.9);
+	} else if (m.mind === 'rest') {
+		walkTo(m, room, 640, 520, dt);
+	} else if (m.mind === 'walk') {
+		const { hero, rand } = room;
+		m.tolling = m.phase === 2 && !m.tolling;
+		m.mind = m.tolling ? 'toll' : 'slam';
+		m.clock = m.tolling ? 1.15 : 1;
+		if (m.tolling) {
+			const toHero = Math.atan2(hero.y - m.y, hero.x - m.x);
+			m.marks = Array.from({ length: 6 }, (_, i) => laneMark(m, room, toHero + (i * Math.PI) / 3, 74, 1200, m.clock));
+			return;
+		}
+		m.marks = [circleMark(hero.x, hero.y, 92, 1)];
+		for (let i = 0; i < m.phase * 2; i++) m.marks.push(circleMark(150 + rand() * 980, 230 + rand() * 420, 92, 1));
+	} else if (m.clock <= 0) rest(m, 0.3);
 }
 
 function walkTo(m, room, x, y, dt, pace = 1) {
@@ -225,14 +238,16 @@ function walkTo(m, room, x, y, dt, pace = 1) {
 }
 
 function aimLane(m, room, mind, seconds, long) {
-	const d = Math.max(1, gapTo(m, room.hero));
-	m.ux = (room.hero.x - m.x) / d;
-	m.uy = (room.hero.y - m.y) / d;
+	const lane = laneMark(m, room, Math.atan2(room.hero.y - m.y, room.hero.x - m.x), m.r * 2, long, seconds);
+	Object.assign(m, { ux: lane.ux, uy: lane.uy, marks: [lane], mind, clock: seconds });
+}
+
+function laneMark(m, room, angle, wide, long, life) {
+	const ux = Math.cos(angle);
+	const uy = Math.sin(angle);
 	let reach = 0;
-	while (reach < long && !room.blocks(m.x + m.ux * (reach + 24), m.y + m.uy * (reach + 24))) reach += 10;
-	m.marks = [{ kind: 'lane', x: m.x, y: m.y, ux: m.ux, uy: m.uy, long: reach, wide: m.r * 2, t: 0, life: seconds }];
-	m.mind = mind;
-	m.clock = seconds;
+	while (reach < long && !room.blocks(m.x + ux * (reach + 24), m.y + uy * (reach + 24))) reach += 10;
+	return { kind: 'lane', x: m.x, y: m.y, ux, uy, long: reach, wide, t: 0, life };
 }
 
 function beginRush(m, seconds) {
@@ -251,7 +266,7 @@ function rushAlong(m, room, speed, dt) {
 function landMarks(m, room) {
 	for (const mark of m.marks) {
 		room.landed(mark);
-		if (gapTo(room.hero, mark) < mark.r + 6) room.hurtHero(m.damage, mark.x, mark.y);
+		if (inMark(mark, room.hero, 6)) room.hurtHero(m.damage, mark.x, mark.y);
 	}
 }
 

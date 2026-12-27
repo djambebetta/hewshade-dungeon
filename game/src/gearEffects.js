@@ -1,17 +1,18 @@
-// The gear a Hewer can carry and what each piece does to a fight.
+// The gear a Hewer can carry and what each piece does to a fight: three blades, three tempers that change
+// what a cut shadow does, three lenses that change how the lantern casts it, and a charm.
 
 import { cutShadows, shadowCovers, strikesBody } from './shadowCutting.js';
 
 const DEGREES = Math.PI / 180;
 
-// `rule` is the line shown beside the piece on the floor.
+// `rule` is the line shown beside the piece on the floor and in the satchel.
 export const GEAR = {
 	billhook: {
 		name: 'Billhook', slot: 'blade', rule: 'a quick hook, one shadow at a time',
 		reach: 110, arc: 100 * DEGREES, damage: 24, windUp: 0.07, active: 0.09, recovery: 0.16,
 	},
 	harrow: {
-		name: 'Harrow Scythe', slot: 'blade', rule: 'one cut runs into every touching shadow',
+		name: 'Harrow', slot: 'blade', rule: 'one cut runs into every touching shadow',
 		reach: 150, arc: 200 * DEGREES, damage: 30, windUp: 0.1, active: 0.1, recovery: 0.24, chains: true,
 	},
 	nailspear: {
@@ -21,10 +22,29 @@ export const GEAR = {
 	shadestep: {
 		name: 'Shadestep', slot: 'charm', rule: 'step into a shadow, come out behind its beast', cooldown: 5,
 	},
+	longglass: { name: 'Long Glass', slot: 'lens', rule: 'your lantern casts shadows 40% longer', colour: '#FFD27A', stretch: 1.4 },
+	cinderglass: { name: 'Cinder Glass', slot: 'lens', rule: 'the lantern stuns beasts where it lands', colour: '#FF8A4A', stuns: 1.2 },
+	moonglass: { name: 'Moon Glass', slot: 'lens', rule: 'a planted flame burns half as fast', colour: '#A9D8F0', drain: 0.5 },
 };
 
-// Small finds, taken by walking over them.
-export const FINDS = { whetstone: 'Sharper blade', waxheart: 'More health', draught: 'Wax draught', key: 'Vault key' };
+// A temper is worked into any blade, and each one acts on the shadow it cuts.
+export const TEMPERS = {
+	tidewrought: { name: 'Tidewrought', rule: 'reaches 40 further', colour: '#7FD0E8', longer: 40 },
+	thirsting: { name: 'Thirsting', rule: 'every cut feeds the lantern 6 flame', colour: '#FF7A8A', feeds: 6 },
+	ember: { name: 'Ember', rule: 'a cut shadow burns on for 12 more', colour: '#FF9A3C', burns: 12 },
+};
+
+for (const base of ['billhook', 'harrow', 'nailspear']) {
+	for (const [temper, { name, longer = 0, ...works }] of Object.entries(TEMPERS)) {
+		const plain = GEAR[base];
+		GEAR[`${temper}-${base}`] = { ...plain, ...works, rule: plain.rule, base, temper, name: `${name} ${plain.name}`, reach: plain.reach + longer };
+	}
+}
+
+export const FINDS = {
+	whetstone: { name: 'Whetstone', gain: 'Sharper blade' }, waxheart: { name: 'Waxheart', gain: 'More health' },
+	draught: { name: 'Draught', gain: '+1 draught' }, key: { name: 'Vault Key', gain: 'Vault key' },
+};
 
 // Resolve one swing. A cut shadow takes full damage (half by a weak light), a struck body one third, never both.
 export function swingBlade(gearId, hero, monsters, shadows, sharpness = 1) {

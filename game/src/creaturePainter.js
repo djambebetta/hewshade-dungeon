@@ -13,7 +13,6 @@ const EYES = { gnarl: [[-9, -44], [9, -44]], wickmoth: [[-5, -44], [5, -44]], st
 const TURN = Math.PI * 2;
 const outlines = new Map();
 
-// A pen draws parts in full colour, or everything in one flat colour for shadows and rims.
 function colourPen(ctx) {
 	return {
 		solid: null,
@@ -55,7 +54,6 @@ function solidPen(ctx, colour, swell) {
 	};
 }
 
-// A path is either SVG path text, parsed once and kept, or a function that traces it.
 function drawPath(ctx, outline, how) {
 	ctx.lineJoin = 'round';
 	if (typeof outline === 'string') {
@@ -68,7 +66,6 @@ function drawPath(ctx, outline, how) {
 	ctx[how]();
 }
 
-// One beast in full colour, warm on the side that faces the light, sinking into ink in the dark.
 export function paintMonster(ctx, m, light, tick) {
 	const lit = brightness(m, light);
 	pushTo(ctx, m.x + m.recoil * 9 * Math.sign(m.x - light.x), m.y);
@@ -77,23 +74,22 @@ export function paintMonster(ctx, m, light, tick) {
 	paintBeastSolid(ctx, m, lit > 0.25 ? '#FFDC94' : '#8C98A0', 2);
 	ctx.restore();
 	figure(ctx, m, colourPen(ctx), tick);
-	ctx.globalAlpha = m.flash > 0 ? m.flash * 4.5 : (1 - lit) * 0.66;
+	ctx.globalAlpha = m.flash > 0 ? m.flash * 2.6 : (1 - lit) * 0.66;
 	if (ctx.globalAlpha > 0.02) paintBeastSolid(ctx, m, m.flash > 0 ? '#FFF6DC' : '#141B28', 0);
 	ctx.globalAlpha = 1;
 	paintEyes(ctx, m, m.stunned > 0 || m.pinned > 0);
+	if (m.phase === 2) for (const [x, size] of [[-42, 58], [0, 84], [42, 58]]) paintIcon(ctx, 'flame', x, -298 - size * 0.3 - (tick + x) % 9, size);
+	if (m.burn > 0) paintIcon(ctx, 'flame', 0, -m.h * 0.45, 34 + (tick % 8));
 	ctx.restore();
 }
 
-// One beast as a flat shape, feet at the origin. `swell` widens it for rims.
 export function paintBeastSolid(ctx, m, colour, swell) {
 	figure(ctx, m, solidPen(ctx, colour, swell), 0);
 }
 
-// A beast's outline at a chosen height, for door spills and icons.
 export function paintShade(ctx, kind, tall, crowned, colour = INK, swell = 0) {
 	const art = kind === 'chest' ? 70 : kind === 'anvil' ? 62 : MONSTERS[kind].h;
 	const scale = tall / art;
-	// Very tall beasts would become threads, so their width shrinks less than their height.
 	ctx.save();
 	ctx.scale(Math.max(scale, 0.8), scale);
 	ART[kind](ctx, solidPen(ctx, colour, swell), 1, 0);
@@ -113,13 +109,11 @@ export function paintHusk(ctx, husk, lit) {
 	ctx.restore();
 }
 
-// Shift a pale copy a few pixels toward the light; what shows past the body is its warm rim.
 function leanToLight(ctx, body, light) {
 	const d = Math.max(1, gapTo(light, body));
 	pushTo(ctx, ((light.x - body.x) / d) * 6, ((light.y - body.y) / d) * 3 - 2);
 }
 
-// The Hewer: wide hat, pale coat, rust scarf and a blade far too large.
 export function paintHero(ctx, hero, blade, carrying, light, tick) {
 	pushTo(ctx, hero.x, hero.y);
 	footShade(ctx, 22);
@@ -141,7 +135,6 @@ export function paintHeroSolid(ctx, hero, colour, swell) {
 	drawHero(ctx, hero, solidPen(ctx, colour, swell), false, 0);
 }
 
-// The iron lantern, 60 px tall and the brightest thing in any room.
 export function paintLantern(ctx, x, y, lift, flame, tick, size = 1, halo = true, glass = '#FFE9B8') {
 	const flicker = 0.94 + grain(tick >> 2, 5) * 0.12;
 	pushTo(ctx, x, y);
@@ -170,7 +163,7 @@ function paintHalo(ctx, flicker) {
 }
 
 export function paintLoot(ctx, item, tick) {
-	const colour = GEAR[item.kind] ? '240,184,74' : item.kind === 'key' ? '127,196,176' : '226,120,60';
+	const colour = GEAR[item.kind] ? '255,200,80' : item.kind === 'key' ? '127,196,176' : '226,120,60';
 	const rise = Math.min(1, item.age / 0.25);
 	const tall = 150 * rise;
 	pushTo(ctx, item.x, item.y);
@@ -185,35 +178,45 @@ export function paintLoot(ctx, item, tick) {
 	ctx.restore();
 }
 
-// A bold icon centred on (x, y).
 export function paintIcon(ctx, kind, x, y, size) {
 	pushTo(ctx, x, y);
 	ctx.scale(size / 64, size / 64);
 	ctx.lineCap = 'round';
 	const pen = colourPen(ctx);
-	ICONS[kind === 'entry' ? 'door' : kind](ctx, pen);
+	const gear = GEAR[kind];
+	ICONS[gear?.slot === 'lens' ? 'lens' : gear?.base ?? kind](ctx, pen, gear?.colour);
 	ctx.restore();
 }
 
-// How well a point is lit: 1 beside the light, 0 out of its reach.
 export function brightness(point, light) {
 	const d = gapTo(point, light) / light.radius;
 	return d < 0.62 ? 1 : Math.max(0, 1 - (d - 0.62) / 0.45);
 }
 
 const ICONS = {
-	billhook(ctx, pen) {
+	billhook(ctx, pen, colour = '#DDE3DF') {
 		pen.limb('#8A5A34', 7, [[-20, 26], [4, -4]]);
-		pen.shape('#DDE3DF', 'M-2-8Q6-32 28-24Q16-18 18-4Q12 6 4 4Z');
+		pen.shape(colour, 'M-2-8Q6-32 28-24Q16-18 18-4Q12 6 4 4Z');
 	},
-	harrow(ctx, pen) {
+	harrow(ctx, pen, colour = '#F4D9A0') {
 		pen.limb('#8A5A34', 7, [[-14, 28], [10, -24]]);
-		pen.shape('#F4D9A0', 'M14-28Q-18-34-30 2Q-12-16 10-14Z');
+		pen.shape(colour, 'M14-28Q-18-34-30 2Q-12-16 10-14Z');
 	},
-	nailspear(ctx, pen) {
+	nailspear(ctx, pen, colour = '#DDE3DF') {
 		pen.limb('#8A5A34', 7, [[-24, 26], [6, -6]]);
-		pen.shape('#DDE3DF', 'M28-28L12 4L-4-12Z');
+		pen.shape(colour, 'M28-28L12 4L-4-12Z');
 		pen.shape('#E2622B', oval(4, -4, 5), 3);
+	},
+	lens(ctx, pen, colour) {
+		pen.shape('#B07A3A', oval(0, 0, 27));
+		pen.shape(colour, oval(0, 0, 19), 3);
+		pen.mark('#FFFFFF', () => ctx.ellipse(-7, -8, 7, 4, -0.7, 0, TURN));
+	},
+	satchel(ctx, pen) {
+		pen.limb('#8A5A34', 6, [[-18, -8], [-10, -28], [10, -28], [18, -8]]);
+		pen.shape('#9A6236', 'M-26-10h52l-4 36h-44Z');
+		pen.shape('#C98B52', 'M-28-14h56v14q-28 18-56 0Z');
+		pen.shape('#F0B84A', oval(0, 6, 5), 3);
 	},
 	shadestep(ctx, pen) {
 		pen.shape('#5C7F8C', 'M-16-26L4-26L6 2Q26 4 26 18L-16 18Z');
@@ -228,8 +231,7 @@ const ICONS = {
 	},
 	waxheart(ctx, pen) {
 		pen.limb('#2A1D14', 3, [[0, -18], [2, -28]]);
-		pen.shape('#D8343C', () => heartPath(ctx, 26));
-		pen.mark('#FF9A8A', () => ctx.ellipse(-10, -8, 6, 4, -0.6, 0, TURN));
+		ICONS.heart(ctx, pen);
 	},
 	draught(ctx, pen) {
 		pen.shape('#E2622B', 'M-8-14L-8-4Q-24 6-18 22Q0 32 18 22Q24 6 8-4L8-14Z');
@@ -242,7 +244,10 @@ const ICONS = {
 		pen.shape('#7FC4B0', oval(-10, -8, 15));
 		pen.shape(INK, oval(-10, -8, 6), 0);
 	},
-	heart(ctx, pen) { pen.shape('#D8343C', () => heartPath(ctx, 28)); pen.mark('#FF9A8A', () => ctx.ellipse(-11, -9, 7, 4, -0.6, 0, TURN)); },
+	heart(ctx, pen) {
+		pen.shape('#D8343C', () => heartPath(ctx, 28));
+		pen.mark('#FF9A8A', () => ctx.ellipse(-11, -9, 7, 4, -0.6, 0, TURN));
+	},
 	flame(ctx, pen) {
 		pen.shape('#F0B84A', 'M2-30Q26-4 18 14Q0 36-18 14Q-24-2-8-12Q0-18 2-30');
 		pen.mark('#FFF1C8', oval(0, 12, 8, 11));
@@ -251,16 +256,6 @@ const ICONS = {
 	vault(ctx, pen) { ctx.translate(0, 26); ctx.scale(0.78, 0.78); drawChest(ctx, pen); },
 	warden(ctx) { paintCrown(ctx, 0, 18, 1.15); },
 	boss(ctx, pen) { paintCrown(ctx, 0, 4, 1); pen.shape('#C8323A', oval(0, 18, 10)); },
-	skirmish(ctx, pen) { ctx.translate(0, 28); ctx.scale(0.62, 0.62); drawGnarl(ctx, pen, 1, 0); },
-	door(ctx, pen) { pen.shape('#B07A3A', 'M-24 28L-24-4Q0-42 24-4L24 28Z'); pen.shape('#5E3A22', 'M-14 28L-14 0Q0-24 14 0L14 28Z', 3); },
-	shadowcut(ctx, pen) {
-		pushTo(ctx, -2, 24);
-		ctx.scale(0.5, 0.5);
-		drawGnarl(ctx, solidPen(ctx, '#1B2436', 2), 1, 0);
-		ctx.restore();
-		pen.limb('#FFE3A1', 8, [[-28, 14], [28, -20]]);
-	},
-	clock(ctx, pen) { pen.shape('#F2E3BF', 'M-20-28L20-28L4 0L20 28L-20 28L-4 0Z'); pen.mark('#E2622B', 'M-14 26L0 8L14 26'); },
 };
 
 function figure(ctx, m, pen, tick) {
@@ -275,14 +270,13 @@ function paintEyes(ctx, m, dazed) {
 	ctx.save();
 	ctx.scale(m.size * (m.face > 0 ? 1 : -1), m.size);
 	for (const [x, y] of EYES[m.kind]) {
-		disc(ctx, dazed ? '#7FC4B0' : m.kind === 'abbot' ? '#FFE3A1' : '#FFD25E', x, y, m.kind === 'abbot' ? 13 : 4.5);
+		disc(ctx, dazed ? '#7FC4B0' : m.phase === 2 ? '#FF3B2E' : m.kind === 'abbot' ? '#FFE3A1' : '#FFD25E', x, y, m.phase === 2 ? 17 : m.kind === 'abbot' ? 13 : 4.5);
 	}
 	ctx.restore();
 }
 
 function drawGnarl(ctx, pen, gait) {
 	const step = Math.sin(gait * 2) * 5;
-	// Root antlers, wide and branching: the shape its shadow is known by.
 	for (const s of [-1, 1]) {
 		pen.limb('#D3AE79', 8, [[s * 12, -56], [s * 30, -72], [s * 54, -76], [s * 64, -94]]);
 		pen.limb('#D3AE79', 6, [[s * 32, -72], [s * 34, -94]]);
@@ -387,7 +381,6 @@ function drawHero(ctx, hero, pen, carrying, tick) {
 	pen.shape('#C2502B', () => ctx.roundRect(-17, -80, 34, 13, 6), 3);
 	pen.shape('#D9A877', oval(3, -87, 11, 10), 3);
 	pen.mark(INK, 'M6-90h4v6h-4Z');
-	// The off hand: raised with the lantern, or open and empty once it is thrown.
 	if (carrying) pen.limb('#E9DCC0', 9, [[-12, -66], [-26, -60], [-33, -66]]);
 	else {
 		pen.limb('#E9DCC0', 9, [[-12, -66], [-28, -52], [-40, -60]]);
@@ -399,9 +392,9 @@ function drawHero(ctx, hero, pen, carrying, tick) {
 	ctx.restore();
 }
 
-// The blade turns with the aim and sweeps across its arc while a swing lasts.
 function paintHeldBlade(ctx, hero, blade) {
 	const gear = GEAR[blade];
+	const { base = blade, colour } = gear;
 	const aim = Math.atan2(hero.aimY, hero.aimX);
 	let turn = 0.75 * hero.face;
 	let thrust = 0;
@@ -417,19 +410,18 @@ function paintHeldBlade(ctx, hero, blade) {
 	ctx.rotate(aim + turn);
 	ctx.translate(thrust, 0);
 	if (hero.aimX < 0) ctx.scale(1, -1);
-	pen.limb('#8A5A34', 7, [[-16, 0], [blade === 'nailspear' ? 92 : 62, 0]]);
-	if (blade === 'billhook') {
-		pen.shape('#DDE3DF', 'M50-9Q76-16 100 8Q106 22 92 34Q94 14 74 12L50 10Z');
-	} else if (blade === 'harrow') {
-		pen.shape('#F4E3BC', 'M54-10Q110-14 122 62Q98 18 54 12Z');
+	pen.limb('#8A5A34', 7, [[-16, 0], [base === 'nailspear' ? 92 : 62, 0]]);
+	if (base === 'billhook') {
+		pen.shape(colour ?? '#DDE3DF', 'M50-9Q76-16 100 8Q106 22 92 34Q94 14 74 12L50 10Z');
+	} else if (base === 'harrow') {
+		pen.shape(colour ?? '#F4E3BC', 'M54-10Q110-14 122 62Q98 18 54 12Z');
 	} else {
-		pen.shape('#DDE3DF', 'M86-11L134 0L86 11Z');
+		pen.shape(colour ?? '#DDE3DF', 'M86-11L134 0L86 11Z');
 	}
 	pen.shape('#D9A877', oval(2, 0, 6), 3);
 	ctx.restore();
 }
 
-// An ellipse as path text, for parts that never change shape.
 function oval(x, y, rx, ry = rx) {
 	return `M${x - rx} ${y}a${rx} ${ry} 0 1 0 ${rx * 2} 0a${rx} ${ry} 0 1 0 ${-rx * 2} 0Z`;
 }

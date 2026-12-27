@@ -1,22 +1,24 @@
-// The rules of one run: rooms lock and clear, loot drops, keys open vaults, stairs lead down, and it ends.
+// The rules of one run: rooms lock and clear, cuts sever attacks, loot goes in the satchel, keys open vaults,
+// stairs lead down, and it ends. stepRun is the only thing that ever changes a run.
 
 import { gapTo, castShadow, shadowPoint } from './shadowCutting.js';
 import { newLantern, throwLantern, recallLantern, stepLantern, lanternAsLight, feedFlame } from './lanternLight.js';
 import { GEAR, FINDS, swingBlade, stepThroughShadow } from './gearEffects.js';
-import { spawnMonster, stepMonster, abbotLight } from './monsterBehaviour.js';
-import { FLOORS, isGreat, digFloor, seededRandom, roomBlocks, doorway, oppositeSide, standingPlaces } from './floorGenerator.js';
+import { spawnMonster, stepMonster, abbotLights } from './monsterBehaviour.js';
+import { FLOORS, digFloor, seededRandom, roomBlocks, doorway, oppositeSide, standingPlaces } from './floorGenerator.js';
 import { newHero, moveHero, startDodge, aimHero, hurtHero, drinkDraught } from './heroMovement.js';
 
 export const STAIRS = { x: 640, y: 290 };
 const HOLD_SECONDS = 0.12;
+const BAG_CELLS = 6;
+export const MOST_DRAUGHTS = 5;
 const COUNT_WORDS = ['NO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE'];
 
-// Start a run, on the first floor unless told otherwise.
 export function beginRun(seed, floorIndex = 0) {
 	const run = {
 		seed, rand: seededRandom(seed), state: 'title', floorIndex, floor: null, room: null, blocks: null,
 		hero: newHero(640, 440), lantern: null, monsters: [], loot: [], fx: [], tick: 0, time: 0, fade: 0,
-		shake: 0, hitStop: 0, atlas: false, banner: null, waiting: [], viewY: 0, told: new Set(), note: '',
+		shake: 0, hitStop: 0, atlas: false, satchel: null, banner: null, waiting: [], told: new Set(), note: '',
 		unheeded: {}, tally: newTally(), floorTally: null,
 	};
 	run.lantern = newLantern(run.hero);
@@ -33,8 +35,13 @@ export function stepRun(run, intent, dt) {
 		stepPages(run, intent);
 		return;
 	}
-	if (intent.atlas) run.atlas = !run.atlas;
+	if (run.satchel) return stepSatchel(run, intent);
+	if (intent.atlas || (run.atlas && intent.close)) run.atlas = !run.atlas;
 	if (run.atlas) return;
+	if (intent.satchel) {
+		run.satchel = { pick: Math.max(0, run.hero.bag.length - 1) };
+		return;
+	}
 	run.fade = Math.max(0, run.fade - dt * 5);
 	run.shake = Math.max(0, run.shake - dt * 30);
 	for (const effect of run.fx) effect.age += dt;
@@ -48,24 +55,38 @@ export function stepRun(run, intent, dt) {
 		return;
 	}
 	run.time += dt;
-	if (!run.room.cleared) run.floorTally.fightSeconds += dt;
 	heedIntent(run, presses);
 	moveHero(run.hero, intent, dt, run.blocks);
-	const arrived = stepLantern(run.lantern, run.hero, dt, FLOORS[run.floorIndex].drain);
-	if (arrived === 'planted') addEffect(run, 'ring', { x: run.lantern.x, y: run.lantern.y, r: 60, life: 0.35 });
+	const lens = GEAR[run.hero.lens] ?? {};
+	const arrived = stepLantern(run.lantern, run.hero, dt, FLOORS[run.floorIndex].drain * (lens.drain ?? 1));
+	if (arrived === 'planted') {
+		addEffect(run, 'ring', { x: run.lantern.x, y: run.lantern.y, r: lens.stuns ? 130 : 60, life: 0.35 });
+		for (const m of run.monsters) if (lens.stuns && m.kind !== 'abbot' && gapTo(m, run.lantern) < 130 + m.r) m.stunned = lens.stuns;
+	}
 	stepSwing(run, dt);
+	for (const monster of run.monsters) smoulder(run, monster, dt);
+	if (run.state !== 'play') return;
+	if (run.monsters.length === 0 && !run.room.cleared) clearRoom(run);
 	const senses = monsterSenses(run);
 	for (const monster of [...run.monsters]) if (run.monsters.includes(monster)) stepMonster(monster, senses, dt);
 	for (const item of run.loot) item.age += dt;
 	takeSmallFinds(run);
-	readDoors(run);
 	walkThroughDoors(run);
+	snapToGrid(run);
 }
 
+// Places are kept to 1/4096 px, so the same seed and presses give the same frame on every machine.
+function snapToGrid(run) {
+	for (const thing of [run.hero, run.lantern, ...run.monsters, ...run.monsters.flatMap((m) => m.marks)]) {
+		for (const key of ['x', 'y', 'vx', 'vy', 'aimX', 'aimY', 'ux', 'uy', 'toX', 'toY']) if (key in thing) thing[key] = Math.round(thing[key] * 4096) / 4096;
+	}
+}
+
+// Every light in the room, the Hewer's own lantern first: a cut through two shadows of one beast counts the first.
 export function lightsOf(run) {
-	const lights = [lanternAsLight(run.lantern)];
-	for (const monster of run.monsters) if (monster.kind === 'abbot') lights.push(abbotLight(monster));
-	return lights;
+	const lights = [{ ...lanternAsLight(run.lantern), stretch: GEAR[run.hero.lens]?.stretch }];
+	for (const monster of run.monsters) if (monster.kind === 'abbot') lights.push(...abbotLights(monster));
+	return [...lights, ...run.room.braziers];
 }
 
 export function shadowsOf(run) {
@@ -80,7 +101,7 @@ export function shadowsOf(run) {
 }
 
 export function heroShadowOf(run) {
-	return run.lantern.state === 'carried' ? null : castShadow(lanternAsLight(run.lantern), run.hero, run.blocks);
+	return run.lantern.state === 'carried' ? null : castShadow(lightsOf(run)[0], run.hero, run.blocks);
 }
 
 export function enterRoom(run, roomId, side = null) {
@@ -105,15 +126,15 @@ export function enterRoom(run, roomId, side = null) {
 		run.floorTally.rooms += 1;
 		for (const next of room.doors) run.floor.rooms[next.to].seen = true;
 		if (room.roster.length === 0) clearRoom(run);
+		else if (room.kind === 'skirmish') stockRoom(run);
 	}
 	if (!room.cleared) {
 		const places = standingPlaces(room, room.roster.length, hero, run.rand);
-		if (room.kind === 'boss') places[0] = { x: 640, y: 420 };
+		if (room.kind === 'boss') places[0] = { x: 640, y: 500 };
 		places.forEach((place, i) => {
 			const crowned = i === 0 && room.kind === 'warden';
 			run.monsters.push(spawnMonster(room.roster[i], place.x, place.y, FLOORS[run.floorIndex], crowned));
 		});
-		run.floorTally.fights += 1;
 	}
 }
 
@@ -121,7 +142,25 @@ export function dropLoot(run, kind, x, y, pair = 0) {
 	run.loot.push({ kind, x, y, pair, age: 0 });
 }
 
-// The one thing within arm's reach that E or a click would use, or null.
+// A fight room's prizes lie in plain sight while the beasts guard them.
+function stockRoom(run) {
+	const luck = run.rand();
+	const finds = [luck < 0.35 ? 'draught' : luck < 0.75 ? 'whetstone' : 'waxheart'];
+	if (run.room.id === run.floor.keyRoom) finds.push('key');
+	if (run.rand() < 0.6) finds.push(newGear(run, run.rand() < 0.7 ? 'blade' : 'lens'));
+	standingPlaces(run.room, finds.length, run.hero, run.rand).forEach((place, i) => dropLoot(run, finds[i], place.x, place.y));
+}
+
+function newGear(run, slot, notBase = null) {
+	const { hero } = run;
+	const owned = [hero.blade, hero.lens, ...hero.bag, ...run.loot.map((item) => item.kind)];
+	const fresh = Object.keys(GEAR).filter((id) => {
+		const gear = GEAR[id];
+		return gear.slot === slot && !owned.includes(id) && (slot === 'lens' || (gear.temper && gear.base !== notBase));
+	});
+	return fresh[Math.floor(run.rand() * fresh.length)] ?? 'waxheart';
+}
+
 export function thingInReach(run) {
 	if (!run.room.cleared) return null;
 	const { hero } = run;
@@ -140,13 +179,12 @@ export function thingInReach(run) {
 }
 
 // Show a headline at once. Behind another it waits its turn, and for a clear room.
-function announce(run, lines, options = {}) {
-	const banner = { lines, seconds: options.seconds ?? 2.4, card: options.card ?? null, age: 0 };
-	if (!run.banner) run.banner = banner;
-	else run.waiting.push(banner);
+function announce(run, lines, seconds = 2.4) {
+	const banner = { lines, seconds, age: 0 };
+	if (run.banner) run.waiting.push(banner);
+	else run.banner = banner;
 }
 
-// Resolve the hero's blade right now, against every shadow and body it can meet.
 function strike(run) {
 	const { hero } = run;
 	const shadows = shadowsOf(run);
@@ -155,15 +193,11 @@ function strike(run) {
 	if (run.state !== 'play') return hits;
 	const cuts = hits.filter((hit) => hit.kind === 'shadow').length;
 	if (cuts > 0) {
-		run.hitStop = 0.045;
+		run.hitStop = Math.max(run.hitStop, 0.045);
 		run.shake = Math.max(run.shake, 3);
-		if (!run.told.has('cut')) {
-			run.told.add('cut');
-			announce(run, ['THROW THE LANTERN', 'CUT THE SHADOW']);
-		}
+		announceOnce(run, 'cut', ['THROW THE LANTERN', 'CUT THE SHADOW']);
 		if (cuts >= 3) announceOnce(run, `chain${cuts}`, [`ONE CUT, ${COUNT_WORDS[Math.min(9, cuts)]} SHADOWS`]);
 	}
-	if (run.monsters.length === 0 && !run.room.cleared) clearRoom(run);
 	return hits;
 }
 
@@ -176,17 +210,10 @@ function descend(run) {
 }
 
 function startFloor(run, index) {
-	run.floorIndex = index;
-	run.floor = digFloor(run.seed, index);
-	run.floorTally = newTally();
-	run.waiting = [];
-	run.banner = null;
-	run.room = null;
-	run.told.delete('door');
-	run.hero.x = 640;
-	run.hero.y = 470;
+	Object.assign(run, { floorIndex: index, floor: digFloor(run.seed, index), floorTally: newTally(), waiting: [], banner: null, room: null });
+	Object.assign(run.hero, { x: 640, y: 470 });
 	enterRoom(run, run.floor.entryRoom);
-	announce(run, [FLOORS[index].name.toUpperCase()], { seconds: 1.8 });
+	announce(run, [FLOORS[index].name.toUpperCase()], 1.8);
 }
 
 function stepPages(run, intent) {
@@ -202,11 +229,8 @@ function stepBanner(run, dt) {
 		run.banner.age += dt;
 		if (run.banner.age > run.banner.seconds) run.banner = null;
 	} else if (run.waiting.length > 0 && run.room.cleared) run.banner = run.waiting.shift();
-	const goal = run.banner ? 80 : 0;
-	run.viewY += Math.max(-480 * dt, Math.min(480 * dt, goal - run.viewY));
 }
 
-// Presses made while a cut holds the world still are kept for the next tick that heeds them.
 function keepPresses(kept, intent) {
 	const presses = { ...intent };
 	for (const press of ['dodge', 'use', 'lantern', 'drink', 'charm', 'click']) presses[press] ||= kept[press];
@@ -219,11 +243,8 @@ function heedIntent(run, intent) {
 	aimHero(hero, aim.x, aim.y);
 	if (intent.dodge) startDodge(hero, intent);
 	const near = intent.use || intent.click ? thingInReach(run) : null;
-	if (intent.click) {
-		const taken = near && gapTo(near, intent.click) < 90;
-		if (taken) useThing(run, near);
-		else hero.swingWish = HOLD_SECONDS;
-	}
+	if (intent.click && near && gapTo(near, intent.click) < 90) useThing(run, near);
+	else if (intent.click) hero.swingWish = HOLD_SECONDS;
 	if (intent.use && near) useThing(run, near);
 	else if (intent.use || intent.lantern) {
 		if (lantern.state === 'carried') {
@@ -242,44 +263,27 @@ function heedIntent(run, intent) {
 			addEffect(run, 'sink', { x: hero.x, y: hero.y, life: 0.45 });
 		}
 	}
-	if (hero.swingWish > 0) {
-		hero.swingWish -= 1 / 60;
-		if (!hero.swing && hero.dodge <= 0) {
-			hero.swing = { t: 0, landed: false };
-			hero.swingWish = 0;
-		}
-	}
+	if (hero.swingWish <= 0) return;
+	hero.swingWish -= 1 / 60;
+	if (!hero.swing && hero.dodge <= 0) Object.assign(hero, { swing: { t: 0, landed: false }, swingWish: 0 });
 }
 
-// Without a mouse: aim at the nearest shadow in reach, then the nearest beast, then ahead.
+// Without a mouse: aim at the nearest shadow in reach, then the nearest beast, then ahead. Throw past the beast.
 function guessAim(run, intent) {
 	const { hero } = run;
-	const reach = GEAR[hero.blade].reach;
-	let nearest = null;
-	let gap = Infinity;
-	for (const monster of run.monsters) {
-		const d = gapTo(monster, hero);
-		if (d < gap) [gap, nearest] = [d, monster];
-	}
-	if (!nearest) {
-		const push = Math.hypot(intent.moveX, intent.moveY);
-		const [x, y] = push > 0 ? [intent.moveX / push, intent.moveY / push] : [hero.aimX, hero.aimY];
-		const ahead = { x: hero.x + x * 260, y: hero.y + y * 260 };
+	const near = (a, b) => gapTo(a, hero) - gapTo(b, hero);
+	const [beast] = [...run.monsters].sort(near);
+	if (!beast) {
+		const still = !intent.moveX && !intent.moveY;
+		const ahead = { x: hero.x + (still ? hero.aimX : intent.moveX) * 200, y: hero.y + (still ? hero.aimY : intent.moveY) * 200 };
 		return { ...ahead, throwTo: ahead };
 	}
-	const beyond = Math.min(400, gap + 140) / Math.max(1, gap);
-	const throwTo = { x: hero.x + (nearest.x - hero.x) * beyond, y: hero.y + (nearest.y - hero.y) * beyond };
-	let best = null;
-	let bestGap = reach;
-	for (const shadow of shadowsOf(run)) {
-		if (shadow.light.carried) continue;
-		for (const t of [0.2, 0.5, 0.8, 1]) {
-			const p = shadowPoint(shadow, t, 0);
-			const d = gapTo(p, hero);
-			if (d < bestGap) [bestGap, best] = [d, p];
-		}
-	}
-	return { ...(best ?? { x: nearest.x, y: nearest.y }), throwTo };
+	const gap = Math.max(1, gapTo(beast, hero));
+	const beyond = Math.min(400, gap + 140) / gap;
+	const throwTo = { x: hero.x + (beast.x - hero.x) * beyond, y: hero.y + (beast.y - hero.y) * beyond };
+	const spots = shadowsOf(run).filter((shadow) => !shadow.light.carried).flatMap((shadow) => [0.2, 0.5, 0.8, 1].map((t) => shadowPoint(shadow, t, 0)));
+	const best = spots.sort(near).find((spot) => gapTo(spot, hero) < GEAR[hero.blade].reach) ?? beast;
+	return { x: best.x, y: best.y, throwTo };
 }
 
 function stepSwing(run, dt) {
@@ -298,24 +302,51 @@ function applyHit(run, hit) {
 	const { monster } = hit;
 	const { hero, floorTally } = run;
 	const byShadow = hit.kind === 'shadow';
-	monster.health -= hit.damage;
+	// SEVERED: a shadow cut while its beast winds up takes double and ends the attack. The Abbot then
+	// braces, and cannot be severed again until his next blow has landed.
+	const severed = byShadow && !monster.braced && monster.marks.some((mark) => mark.t < mark.life);
+	const damage = hit.damage * (severed ? 2 : 1);
+	if (severed) {
+		Object.assign(monster, { marks: [], mind: 'rest', clock: 0.9, braced: monster.kind === 'abbot' });
+		run.hitStop = 0.09;
+		run.shake = 7;
+		floorTally.severed += 1;
+	}
 	if (byShadow) {
 		monster.flash = 0.14;
 		monster.recoil = 1;
-		floorTally.bestCut = Math.max(floorTally.bestCut, hit.damage);
+		floorTally.bestCut = Math.max(floorTally.bestCut, damage);
+		monster.burn = Math.max(monster.burn, GEAR[hero.blade].burns ?? 0);
 		if (hit.pins) {
-			monster.pinned = Math.max(monster.pinned, monster.warden || monster.kind === 'abbot' ? 0.7 : hit.pins);
-			addEffect(run, 'nail', { x: hit.x, y: hit.y, owner: monster, life: monster.pinned });
+			if (monster.kind !== 'abbot') monster.pinned = Math.max(monster.pinned, monster.warden ? 0.7 : hit.pins);
+			addEffect(run, 'nail', { x: hit.x, y: hit.y, owner: monster, life: monster.pinned || 0.5 });
 		}
 		if (hit.from) addEffect(run, 'link', { x: hit.from.x, y: hit.from.y, x2: hit.x, y2: hit.y, life: 0.5 });
 		const across = Math.atan2(hit.shadow.uy, hit.shadow.ux) + Math.PI / 2 + 0.25;
 		addEffect(run, 'cut', { x: hit.x, y: hit.y, angle: across, shadow: hit.shadow, owner: monster, chained: Boolean(hit.from), life: 0.5 });
-		feedFlame(run.lantern, 1.5);
+		feedFlame(run.lantern, 1.5 + (GEAR[hero.blade].feeds ?? 0));
 	} else {
 		addEffect(run, 'chips', { x: monster.x - hero.aimX * monster.r, y: monster.y - monster.h * 0.35, angle: Math.atan2(-hero.aimY, -hero.aimX), life: 0.35 });
 		if (monster.kind === 'kilnback') hurt(run, 4, monster.x, monster.y);
 	}
-	popText(run, monster.x, monster.y - monster.h - 14, ...(byShadow ? [`-${hit.damage}`, 'shadow', 0.9] : [`${hit.damage}`, 'body', 0.6]));
+	const top = Math.max(230, monster.y - monster.h - 14);
+	if (severed) popText(run, monster.x, top, `-${damage}`, 'severed', 1.1);
+	else if (damage > 0) popText(run, monster.x, top, ...(byShadow ? [`-${damage}`, 'shadow', 0.9] : [`${damage}`, 'body', 0.6]));
+	wound(run, monster, damage, byShadow);
+}
+
+// An Ember cut burns on: 4 a second until its 12 are spent.
+function smoulder(run, monster, dt) {
+	if (monster.burn <= 0 || (monster.burnClock += dt) < 1) return;
+	monster.burnClock = 0;
+	monster.burn -= 4;
+	popText(run, monster.x, monster.y - 40, '-4', 'burn', 0.7);
+	wound(run, monster, 4, true);
+}
+
+function wound(run, monster, damage, byShadow) {
+	const { floorTally } = run;
+	monster.health -= damage;
 	if (monster.health > 0) return;
 	run.monsters = run.monsters.filter((other) => other !== monster);
 	floorTally.beasts += 1;
@@ -325,37 +356,28 @@ function applyHit(run, hit) {
 	}
 	run.room.husks.push({ kind: monster.kind, x: monster.x, y: monster.y, size: monster.size, warden: monster.warden, face: monster.face });
 	addEffect(run, 'burst', { x: monster.x, y: monster.y - monster.h * 0.4, r: monster.r, life: 0.7 });
+	if (run.rand() < 0.06) dropLoot(run, 'draught', monster.x, monster.y);
 }
 
 function clearRoom(run) {
 	const { room, hero } = run;
 	room.cleared = true;
 	const { kind } = room;
-	if (kind === 'skirmish') {
-		if (room.id === run.floor.keyRoom) dropLoot(run, 'key', 640, 420);
-		const luck = run.rand();
-		if (luck < 0.45) dropLoot(run, 'draught', 560, 440);
-		else if (luck < 0.7) dropLoot(run, 'whetstone', 720, 440);
-		else if (luck < 0.9) dropLoot(run, 'waxheart', 720, 440);
-	} else if (kind === 'forge') {
-		const wanted = ['harrow', 'nailspear'].filter((gear) => gear !== hero.blade);
-		const first = wanted[Math.floor(run.rand() * wanted.length)];
-		const second = hero.charm ? wanted.find((gear) => gear !== first) ?? 'whetstone' : 'shadestep';
-		dropLoot(run, first, 540, 430, 1);
-		dropLoot(run, second, 740, 430, 1);
+	if (kind === 'forge') {
+		const { base = 'billhook' } = GEAR[hero.blade];
+		dropLoot(run, newGear(run, 'blade', base), 500, 430, 1);
+		dropLoot(run, hero.charm ? newGear(run, 'blade', base) : 'shadestep', 780, 430, 1);
 		announceOnce(run, `forge${run.floorIndex}`, ['TAKE ONE, LEAVE ONE']);
 	} else if (kind === 'vault') {
-		scatter(run, [hero.blade === 'harrow' ? 'nailspear' : 'harrow', 640, 400], ['whetstone', 540, 440], ['waxheart', 740, 440]);
+		scatter(run, [newGear(run, 'blade'), 500, 440], [newGear(run, 'lens'), 780, 440], ['whetstone', 590, 330], ['waxheart', 690, 330]);
 	} else if (kind === 'warden') {
-		scatter(run, ['waxheart', 500, 430], ['draught', 780, 430], ['whetstone', 640, 470]);
-		announce(run, [clearedLine(run)]);
-	} else if (kind === 'boss') {
-		endRun(run, 'won');
-	} else if (run.floorIndex === FLOORS.length - 1) dropLoot(run, 'draught', 760, 440);
+		scatter(run, [newGear(run, 'lens'), 420, 440], [newGear(run, 'blade'), 860, 440], ['waxheart', 540, 500], ['draught', 740, 500], ['whetstone', 640, 540]);
+		announce(run, ['THE STAIRS STAND OPEN']);
+	} else if (kind === 'boss') endRun(run, 'won');
+	else if (run.floorIndex === FLOORS.length - 1) dropLoot(run, 'draught', 760, 440);
 }
 
-export const scatter = (run, ...finds) => finds.forEach(([kind, x, y]) => dropLoot(run, kind, x, y));
-const clearedLine = (run) => `FLOOR ${run.floorIndex + 1} OF ${FLOORS.length} CLEARED`;
+const scatter = (run, ...finds) => finds.forEach(([kind, x, y]) => dropLoot(run, kind, x, y));
 
 function useThing(run, near) {
 	const { hero } = run;
@@ -363,15 +385,30 @@ function useThing(run, near) {
 		const { item } = near;
 		run.loot = run.loot.filter((other) => other !== item && !(item.pair && other.pair === item.pair));
 		const { slot } = GEAR[item.kind];
-		if (hero[slot]) dropLoot(run, hero[slot], item.x, item.y);
+		if (hero[slot] && hero.bag.length < BAG_CELLS) hero.bag.push(hero[slot]);
+		else if (hero[slot]) dropLoot(run, hero[slot], item.x, item.y);
 		hero[slot] = item.kind;
 		hero.swing = null;
-		announceOnce(run, `gear-${item.kind}`, [`${GEAR[item.kind].name.toUpperCase()} TAKEN`]);
 	} else if (near.type === 'door') openDoor(run, near.door);
-	else {
-		endRun(run, 'report');
-		announce(run, [clearedLine(run)], { seconds: Infinity });
+	else endRun(run, 'report');
+}
+
+// The satchel holds the world still and swallows every press: point or 1-6 to pick and wear, I to close.
+function stepSatchel(run, intent) {
+	const { hero, satchel } = run;
+	if (intent.satchel || intent.close) {
+		run.satchel = null;
+		return;
 	}
+	if (intent.cell >= 0) satchel.pick = intent.cell;
+	if (intent.digit >= 1 && intent.digit <= BAG_CELLS) satchel.pick = intent.digit - 1;
+	const wear = intent.digit > 0 || intent.use || (intent.click && intent.cell >= 0);
+	const id = hero.bag[satchel.pick];
+	if (!wear || !id) return;
+	const { slot } = GEAR[id];
+	hero.bag.splice(satchel.pick, 1, ...(hero[slot] ? [hero[slot]] : []));
+	hero[slot] = id;
+	hero.swing = null;
 }
 
 function openDoor(run, door) {
@@ -389,29 +426,23 @@ function openDoor(run, door) {
 function takeSmallFinds(run) {
 	const { hero } = run;
 	for (const item of run.loot) {
-		if (GEAR[item.kind] || item.age < 0.3 || gapTo(item, hero) > 40) continue;
+		if (GEAR[item.kind] || item.age < 0.3 || gapTo(item, hero) > 40 || (item.kind === 'draught' && hero.draughts >= MOST_DRAUGHTS)) continue;
 		item.taken = true;
 		if (item.kind === 'draught') hero.draughts += 1;
 		if (item.kind === 'key') hero.keys += 1;
-		if (item.kind === 'whetstone') hero.sharpness += 0.1;
+		if (item.kind === 'whetstone') {
+			hero.whetstones += 1;
+			hero.sharpness += 0.1;
+		}
 		if (item.kind === 'waxheart') {
+			hero.waxhearts += 1;
 			hero.maxHealth += 10;
 			hero.health = Math.min(hero.maxHealth, hero.health + 30);
 		}
 		if (item.pair) run.loot.forEach((other) => { other.taken = other.taken || other.pair === item.pair; });
-		popText(run, item.x, item.y - 60, FINDS[item.kind], 'find', 1.2);
+		popText(run, item.x, item.y - 60, FINDS[item.kind].gain, 'find', 1.2);
 	}
 	if (run.loot.some((item) => item.taken)) run.loot = run.loot.filter((item) => !item.taken);
-}
-
-function readDoors(run) {
-	if (!run.room.cleared || run.told.has('door')) return;
-	for (const door of run.room.doors) {
-		const beyond = run.floor.rooms[door.to];
-		if (!isGreat(beyond) || beyond.entered || gapTo(doorway(door), run.hero) > 400) continue;
-		run.told.add('door');
-		announce(run, ['READ THE DOOR’S SHADOW'], { card: 'atlas', seconds: 3 });
-	}
 }
 
 function walkThroughDoors(run) {
@@ -429,11 +460,17 @@ function walkThroughDoors(run) {
 
 function monsterSenses(run) {
 	return {
-		hero: run.hero, lantern: run.lantern, light: lanternAsLight(run.lantern), heroShadow: heroShadowOf(run),
+		hero: run.hero, lantern: run.lantern, light: lightsOf(run)[0], heroShadow: heroShadowOf(run),
 		blocks: run.blocks, rand: run.rand, time: run.time, monsters: run.monsters,
 		drinkFlame: (amount) => feedFlame(run.lantern, -amount),
 		shake: (amount) => { run.shake = Math.max(run.shake, amount); },
-		landed: (mark) => addEffect(run, 'ring', { x: mark.x, y: mark.y, r: mark.r, life: 0.3 }),
+		landed: (mark) => addEffect(run, 'blast', { mark, life: 0.35 }),
+		wake: (abbot) => {
+			run.shake = 12;
+			addEffect(run, 'burst', { x: abbot.x, y: abbot.y - 200, r: 160, life: 0.9 });
+			popText(run, abbot.x, abbot.y - 130, 'HIS CROWN BURNS', 'severed', 1.6);
+			for (const x of [330, 950]) run.monsters.push(spawnMonster('gnarl', x, 560, FLOORS[run.floorIndex]));
+		},
 		hurtHero: (damage, x, y) => hurt(run, damage, x, y),
 	};
 }
@@ -449,10 +486,9 @@ function hurt(run, damage, x, y) {
 	return true;
 }
 
-// Leave play for the report or an end page, and add this floor to the run's tally.
 function endRun(run, state) {
 	Object.assign(run, { state, banner: null, waiting: [], fx: [] });
-	for (const key of ['rooms', 'fights', 'fightSeconds', 'beasts', 'byShadow']) run.tally[key] += run.floorTally[key];
+	for (const key of ['rooms', 'beasts', 'byShadow', 'severed']) run.tally[key] += run.floorTally[key];
 	run.tally.bestCut = Math.max(run.tally.bestCut, run.floorTally.bestCut);
 }
 
@@ -466,10 +502,16 @@ function addEffect(run, kind, details) {
 	run.fx.push({ kind, age: 0, born: run.tick, ...details });
 }
 
+// A number that would cover a fresh one steps up over it, or aside when it is already near the wall.
 function popText(run, x, y, text, tone, life) {
+	const covers = (n) => {
+		const big = n.tone === 'severed' || tone === 'severed';
+		return n.kind === 'number' && n.age < 0.6 && Math.abs(n.x - x) < (big ? 190 : 100) && Math.abs(n.y - y) < (big ? 96 : 52);
+	};
+	while (run.fx.some(covers)) [x, y] = y > 250 ? [x, y - 30] : [x + 60, y];
 	addEffect(run, 'number', { x, y, text, tone, life });
 }
 
 function newTally() {
-	return { rooms: 0, fights: 0, fightSeconds: 0, beasts: 0, byShadow: 0, bestCut: 0 };
+	return { rooms: 0, beasts: 0, byShadow: 0, severed: 0, bestCut: 0 };
 }

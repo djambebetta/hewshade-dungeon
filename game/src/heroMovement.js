@@ -15,7 +15,8 @@ export function newHero(x, y) {
 	return {
 		x, y, vx: 0, vy: 0, r: 18, h: 104, health: 100, maxHealth: 100,
 		aimX: 1, aimY: 0, face: 1, gait: 0, dodge: 0, dodgeX: 0, dodgeY: 0, dodgeWait: 0, safe: 0, flash: 0,
-		swing: null, swingWish: 0, charmWait: 0, blade: 'billhook', charm: null, draughts: 2, keys: 0, sharpness: 1,
+		swing: null, swingWish: 0, charmWait: 0, blade: 'billhook', lens: null, charm: null, bag: [],
+		draughts: 2, keys: 0, whetstones: 0, waxhearts: 0, sharpness: 1,
 	};
 }
 
@@ -44,7 +45,6 @@ export function moveHero(hero, intent, dt, blocks) {
 	hero.gait += Math.hypot(hero.vx, hero.vy) * dt * 0.05;
 }
 
-// Start a dodge step along the keys held, or along the aim when none are.
 export function startDodge(hero, intent) {
 	if (hero.dodge > 0 || hero.dodgeWait > 0 || (hero.swing && !hero.swing.landed)) return false;
 	const push = Math.hypot(intent.moveX, intent.moveY);

@@ -1,13 +1,13 @@
-// Digs the four floors from a seed: which rooms exist, how doors join them and what waits inside.
+// Digs the four floors from a seed: rooms, doors, what waits inside and where a brazier burns on the wall.
 
 const LATTICE_WIDE = 4;
 const LATTICE_TALL = 3;
 
 export const FLOORS = [
-	{ name: 'The Copper Undercroft', stone: '#8E7A55', stain: '#4E8C7C', rooms: 5, beasts: [3, 4], roster: ['gnarl', 'wickmoth', 'stilter'], warden: 'stilter', health: 1, damage: 1, drain: 1 },
-	{ name: 'The Kiln Galleries', stone: '#A5623A', stain: '#7A3420', rooms: 6, beasts: [4, 6], roster: ['gnarl', 'wickmoth', 'stilter', 'kilnback'], warden: 'kilnback', health: 1.6, damage: 1.2, drain: 1.4 },
-	{ name: 'The Salt Cloister', stone: '#BFAC86', stain: '#8FA39B', rooms: 7, beasts: [5, 7], roster: ['gnarl', 'stilter', 'kilnback', 'stitcher', 'stitcher'], warden: 'stitcher', health: 2.3, damage: 1.45, drain: 1.9 },
-	{ name: 'The Unlit Nave', stone: '#6E6A60', stain: '#2E3B42', rooms: 2, beasts: [1, 1], roster: ['abbot'], warden: 'abbot', health: 2.1, damage: 1.7, drain: 2.4 },
+	{ name: 'The Copper Undercroft', stone: '#8E7A55', stain: '#4E8C7C', rooms: 6, beasts: [4, 5], roster: ['gnarl', 'wickmoth', 'stilter'], warden: 'stilter', health: 1, damage: 1, drain: 1 },
+	{ name: 'The Kiln Galleries', stone: '#A84E2C', stain: '#5E2418', rooms: 7, beasts: [5, 6], roster: ['gnarl', 'wickmoth', 'stilter', 'kilnback'], warden: 'kilnback', health: 1.6, damage: 1.2, drain: 1.4 },
+	{ name: 'The Salt Cloister', stone: '#B4C6C6', stain: '#6F9AA8', rooms: 8, beasts: [5, 7], roster: ['gnarl', 'stilter', 'kilnback', 'stitcher', 'stitcher'], warden: 'stitcher', health: 2.3, damage: 1.45, drain: 1.9 },
+	{ name: 'The Unlit Nave', stone: '#5F5A78', stain: '#2B2A44', rooms: 2, beasts: [1, 1], roster: ['abbot'], warden: 'abbot', health: 2.1, damage: 1.7, drain: 2.4 },
 ];
 
 const SIDES = {
@@ -16,6 +16,7 @@ const SIDES = {
 	east: { dx: 1, dy: 0, back: 'west' },
 	west: { dx: -1, dy: 0, back: 'east' },
 };
+const BRAZIER_PLACES = [[96, 270], [96, 480], [96, 690], [1184, 270], [1184, 480], [1184, 690]];
 // Doorways keep clear of the corner panels, the gear bar and every pillar.
 const DOOR_PLACES = { north: [500, 640, 800], south: [240, 1040], east: [360, 600], west: [360, 600] };
 const PILLARS = {
@@ -35,39 +36,18 @@ export function seededRandom(seed) {
 }
 
 export function digFloor(seed, index) {
-	for (let attempt = 0; attempt < 200; attempt += 1) {
+	for (let attempt = 0; attempt < 200; attempt++) {
 		const rand = seededRandom(seed * 7919 + index * 104729 + attempt * 31);
 		const floor = tryFloor(rand, index);
-		if (floor && floorFaults(floor).length === 0) return floor;
+		if (floor) return floor;
 	}
 	throw new Error(`no sound layout for seed ${seed}, floor ${index + 1}`);
 }
 
-// What is wrong with a floor: rooms cut off, a key behind its own lock, no way to the stairs.
-export function floorFaults(floor) {
-	const faults = [];
-	const open = roomsWithin(floor, false);
-	const all = roomsWithin(floor, true);
-	if (all.size !== floor.rooms.length) faults.push('some rooms cannot be reached');
-	if (!open.has(floor.stairsRoom)) faults.push('the stairs lie behind the locked vault');
-	if (floor.vaultRoom !== null && !open.has(floor.keyRoom)) faults.push('the key lies behind its own lock');
-	return faults;
-}
-
-function roomsWithin(floor, haveKey) {
-	const reached = new Set([floor.entryRoom]);
-	// A Set hands out ids added while it is being walked, so this visits every room it finds.
-	for (const id of reached) for (const door of floor.rooms[id].doors) if (haveKey || !door.locked) reached.add(door.to);
-	return reached;
-}
-
 // The test every body, light and shadow uses: is this point inside stone?
 export function roomBlocks(room) {
-	const pillars = PILLARS[room.template];
-	return (x, y) => {
-		if (x < 80 || x > 1200 || y < 160 || y > 720) return true;
-		return pillars.some(([column, row]) => x > column * 80 && x < column * 80 + 80 && y > row * 80 && y < row * 80 + 80);
-	};
+	const pillars = pillarSquares(room);
+	return (x, y) => x < 80 || x > 1200 || y < 160 || y > 720 || pillars.some((p) => x > p.x && x < p.x + 80 && y > p.y && y < p.y + 80);
 }
 
 export function pillarSquares(room) {
@@ -92,7 +72,7 @@ export function oppositeSide(side) {
 export function standingPlaces(room, count, hero, rand) {
 	const blocks = roomBlocks(room);
 	const places = [];
-	for (let tries = 0; places.length < count && tries < 600; tries += 1) {
+	for (let tries = 0; places.length < count && tries < 600; tries++) {
 		const x = 170 + rand() * 940;
 		const y = 250 + rand() * 390;
 		const patience = 1 - tries / 700;
@@ -110,7 +90,7 @@ function tryFloor(rand, index) {
 	const taken = new Map();
 	const cellKey = (x, y) => x + y * LATTICE_WIDE;
 	const add = (x, y, kind) => {
-		const room = { id: rooms.length, x, y, kind, doors: [], template: 'open', roster: [], cleared: false, entered: false, seen: false, loot: [], husks: [] };
+		const room = { id: rooms.length, x, y, kind, doors: [], template: 'open', roster: [], braziers: [], cleared: false, entered: false, seen: false, loot: [], husks: [] };
 		rooms.push(room);
 		taken.set(cellKey(x, y), room);
 		return room;
@@ -137,7 +117,7 @@ function tryFloor(rand, index) {
 
 	const fights = plan.rooms - 4;
 	const path = [entry];
-	for (let i = 0; i < fights; i += 1) {
+	for (let i = 0; i < fights; i++) {
 		const next = branch(path[path.length - 1], 'skirmish');
 		if (!next) return null;
 		path.push(next);
@@ -155,7 +135,21 @@ function tryFloor(rand, index) {
 	vault.roster = [plan.roster[plan.roster.length - 1], 'gnarl', 'wickmoth'];
 	vault.template = 'four';
 	const key = pick(rand, path.slice(1));
+	for (const room of rooms) hangBraziers(rand, room, index === 0 ? 1 : 2);
 	return { index, rooms, entryRoom: entry.id, stairsRoom: warden.id, keyRoom: key.id, vaultRoom: vault.id };
+}
+
+// A brazier is a second light: it burns all the time, and beasts near it throw a second shadow.
+function hangBraziers(rand, room, count) {
+	const free = BRAZIER_PLACES.filter(([x, y]) => room.doors.every((door) => {
+		const place = doorway(door);
+		return Math.hypot(place.x - x, place.y - y) > 85;
+	}));
+	while (free.length > 0 && room.braziers.length < count) {
+		const [[x, y]] = free.splice(Math.floor(rand() * free.length), 1);
+		if (room.braziers.some((other) => other.x === x)) continue;
+		room.braziers.push({ x, y, radius: 390, carried: false, weak: true, brazier: true });
+	}
 }
 
 function rosterFor(rand, plan, index, depth) {

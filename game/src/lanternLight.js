@@ -2,7 +2,7 @@
 
 const THROW_RANGE = 420;
 const THROW_HEIGHT = 200;
-const TRAIL_SECONDS = 1.5;
+const TRAIL_SECONDS = 2;
 const FLIGHT_SECONDS = 0.35;
 const RETURN_SECONDS = 0.28;
 const CARRIED_DRAIN = 0.3;
@@ -37,7 +37,6 @@ export function recallLantern(lantern) {
 	return true;
 }
 
-// A point on the last throw's arc: `t` runs 0 at the hand to 1 where it lands.
 export function throwPoint(lantern, t) {
 	const { throwFromX: x, throwFromY: y, toX, toY } = lantern;
 	return { x: x + (toX - x) * t, y: y + (toY - y) * t, z: Math.sin(t * Math.PI) * THROW_HEIGHT };

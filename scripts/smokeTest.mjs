@@ -34,7 +34,7 @@ await page.evaluate(async () => {
   enterRoom(run, room.id);
   const gnarl = spawnMonster('gnarl', 690, 400, FLOORS[0]);
   gnarl.wait = 600;
-  Object.assign(run, { monsters: [gnarl], banner: null, waiting: [], viewY: 0 });
+  Object.assign(run, { monsters: [gnarl], banner: null, waiting: [] });
   Object.assign(run.hero, { x: 500, y: 560 });
 });
 await page.mouse.move(838, 312);
@@ -50,6 +50,17 @@ await page.keyboard.press('KeyM');
 await page.waitForTimeout(100);
 check('atlas', await look('run.atlas'), 'opens with M');
 await page.keyboard.press('KeyM');
+await page.waitForTimeout(100);
+await page.keyboard.press('KeyI');
+await page.waitForTimeout(100);
+const stood = await look('JSON.stringify([run.hero.x, run.time, run.lantern.state])');
+check('satchel', await look('run.satchel !== null'), 'opens with I');
+await page.keyboard.press('KeyQ');
+await page.keyboard.press('KeyD');
+await page.mouse.click(300, 400);
+await page.waitForTimeout(200);
+check('satchel swallows input', (await look('JSON.stringify([run.hero.x, run.time, run.lantern.state])')) === stood, 'Q, D and a click did nothing');
+await page.keyboard.press('KeyI');
 
 const keys = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyE', 'KeyQ', 'Digit1', 'Digit3', 'Digit4', 'KeyR', 'Enter'];
 for (let i = 0; i < 150; i += 1) {

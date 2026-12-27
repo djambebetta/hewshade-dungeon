@@ -1,6 +1,6 @@
 // Turns keys and mouse into intentions the rules understand.
 
-import { slotAt } from './hudPainter.js';
+import { slotAt, satchelCellAt } from './hudPainter.js';
 
 const MOVES = {
 	KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
@@ -8,12 +8,13 @@ const MOVES = {
 };
 const PRESSES = {
 	Space: ['dodge', 'confirm'], Enter: ['confirm'], KeyE: ['use', 'confirm'], KeyQ: ['lantern'], KeyJ: ['swing'],
-	Digit1: ['swing'], Digit2: ['lantern'], Digit3: ['charm'], Digit4: ['drink'], KeyM: ['atlas'], KeyR: ['restart'],
+	Digit1: ['swing'], Digit2: ['lantern'], Digit3: ['charm'], Digit4: ['drink'], KeyM: ['atlas'], KeyI: ['satchel'],
+	Escape: ['close'], Digit5: [], Digit6: [], KeyR: ['restart'],
 };
-const SLOT_PRESSES = ['swing', 'lantern', 'charm', 'drink'];
+const SLOT_PRESSES = ['swing', 'lantern', 'charm', 'drink', 'satchel'];
 
 export function idleIntent() {
-	return { moveX: 0, moveY: 0, aim: null, click: null };
+	return { moveX: 0, moveY: 0, aim: null, click: null, digit: 0 };
 }
 
 export function listenForIntent(canvas) {
@@ -22,6 +23,7 @@ export function listenForIntent(canvas) {
 	let mouse = null;
 	let click = null;
 	let mouseHeld = false;
+	let digit = 0;
 
 	const place = (event) => {
 		const box = canvas.getBoundingClientRect();
@@ -32,6 +34,7 @@ export function listenForIntent(canvas) {
 		if (!MOVES[event.code] && !PRESSES[event.code]) return;
 		event.preventDefault();
 		if (!event.repeat) for (const press of PRESSES[event.code] ?? []) pressed.add(press);
+		if (event.code.startsWith('Digit')) digit = Number(event.code.slice(5));
 		held.add(event.code);
 	});
 	window.addEventListener('keyup', (event) => held.delete(event.code));
@@ -57,9 +60,8 @@ export function listenForIntent(canvas) {
 		}
 	});
 
-	// `viewY` is how far the world has slid down, so the mouse always points at the right stone.
-	return function readIntent(viewY) {
-		const intent = idleIntent();
+	return function readIntent() {
+		const intent = { ...idleIntent(), aim: mouse, click, digit };
 		for (const code of held) {
 			intent.moveX += MOVES[code]?.[0] ?? 0;
 			intent.moveY += MOVES[code]?.[1] ?? 0;
@@ -67,11 +69,11 @@ export function listenForIntent(canvas) {
 		intent.moveX = Math.sign(intent.moveX);
 		intent.moveY = Math.sign(intent.moveY);
 		for (const press of pressed) intent[press] = true;
-		if (mouse) intent.aim = { x: mouse.x, y: mouse.y - viewY };
-		if (click) intent.click = { x: click.x, y: click.y - viewY };
-		else if (mouseHeld) intent.swing = true;
+		if (mouse) intent.cell = satchelCellAt(mouse.x, mouse.y);
+		if (!click && mouseHeld) intent.swing = true;
 		pressed = new Set();
 		click = null;
+		digit = 0;
 		return intent;
 	};
 }

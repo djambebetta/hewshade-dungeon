@@ -1,4 +1,4 @@
-// Paints the stone of a room: floor slabs, walls, pillars, doorways, stairs and the light under each door.
+// Paints the stone of a room: floor slabs, walls, pillars, braziers, doorways, stairs and the light under each door.
 
 import { doorway, isGreat, FLOORS } from './floorGenerator.js';
 import { STAIRS } from './runRules.js';
@@ -19,8 +19,9 @@ export function roomPicture(run) {
 		const ctx = canvas.getContext('2d');
 		const plan = FLOORS[floorIndex];
 		const salt = room.id * 17 + floorIndex * 91;
-		paintSlabs(ctx, plan, salt);
-		paintWalls(ctx, plan, salt);
+		const tint = (amount) => shade(plan.stone, amount);
+		paintSlabs(ctx, plan, tint, salt);
+		paintWalls(ctx, tint, salt);
 		baked.set(key, canvas);
 	}
 	return baked.get(key);
@@ -43,14 +44,11 @@ export function paintDoorSpill(ctx, run, door, paintShade) {
 	pushTo(ctx, place.x, place.y);
 	ctx.rotate(Math.atan2(-place.dy, -place.dx) - Math.PI / 2);
 	const glow = ctx.createLinearGradient(0, 0, 0, long);
-	blend(glow, [[0, vault ? 'rgba(255,226,130,0.95)' : 'rgba(255,218,150,0.92)'], [0.7, vault ? 'rgba(250,200,96,0.7)' : 'rgba(255,196,116,0.8)'], [1, 'rgba(226,98,43,0)']]);
-	path(ctx, [[-near, 0], [near, 0], [far, long], [-far, long]], true);
-	ctx.fillStyle = glow;
-	ctx.fill();
+	blend(glow, [[0, 'rgba(255,220,144,0.94)'], [0.7, 'rgba(255,196,112,0.78)'], [1, 'rgba(226,98,43,0)']]);
+	fillPath(ctx, glow, [[-near, 0], [near, 0], [far, long], [-far, long]]);
 	ctx.clip();
 	const shown = vault ? ['chest'] : beyond.roster.slice(0, 3);
 	if (beyond.kind === 'forge') shown.push('anvil');
-	// The first beast stands in front, in the middle of three, its escort to either side.
 	for (let index = shown.length - 1; index >= 0; index -= 1) {
 		const slot = shown.length === 3 ? [1, 0, 2][index] : index;
 		const spread = shown.length === 1 ? 0 : slot / (shown.length - 1) - 0.5;
@@ -63,14 +61,13 @@ export function paintDoorSpill(ctx, run, door, paintShade) {
 	ctx.restore();
 }
 
-// One pillar, drawn standing so that beasts can pass behind it.
 export function paintPillar(ctx, square, stone) {
 	const { x, y, size } = square;
 	const top = y - 62;
 	box(ctx, shade(stone, 0.52), x + 4, top + 50, size - 8, size + 10);
 	box(ctx, shade(stone, 0.66), x + 4, top + 50, 22, size + 10);
 	nib(ctx, INK, 3);
-	for (let row = 0; row < 2; row += 1) line(ctx, x + 6, top + 82 + row * 32, x + size - 6, top + 82 + row * 32);
+	for (let row = 0; row < 2; row++) line(ctx, x + 6, top + 82 + row * 32, x + size - 6, top + 82 + row * 32);
 	box(ctx, shade(stone, 1.02), x - 2, top, size + 4, 54);
 	box(ctx, shade(stone, 1.18), x + 6, top + 6, size - 12, 34);
 	ctx.lineWidth = 4;
@@ -78,7 +75,24 @@ export function paintPillar(ctx, square, stone) {
 	ctx.strokeRect(x + 4, top + 54, size - 8, size + 6);
 }
 
-export function paintStairs(ctx, tick) {
+export function paintBrazier(ctx, { x, y }, tick) {
+	const side = x < 200 ? -1 : x > 1080 ? 1 : 0;
+	pushTo(ctx, x + side * 26, y - 14);
+	const glow = ctx.createRadialGradient(0, -30, 6, 0, -30, 120);
+	blend(glow, [[0, 'rgba(255,190,96,0.75)'], [1, 'rgba(226,98,43,0)']]);
+	box(ctx, glow, -120, -150, 240, 240);
+	nib(ctx, INK, 7);
+	for (const [colour, tall, wide] of [['#E2622B', 54, 21], ['#FFC24A', 38, 14], ['#FFF1C8', 20, 7]]) {
+		const lean = (grain(tick >> 3, x, tall) - 0.5) * 12;
+		fillPath(ctx, colour, [[-wide, -4], [-wide * 0.8, -tall * 0.5], [lean, -tall], [wide * 0.9, -tall * 0.45], [wide, -4]]);
+		if (tall > 50) ctx.stroke();
+	}
+	fillPath(ctx, '#4A4038', [[-30, -8], [30, -8], [16, 16], [-16, 16]]);
+	box(ctx, '#B07A3A', -30, -10, 60, 6);
+	ctx.restore();
+}
+
+export function paintStairs(ctx) {
 	const { x, y } = STAIRS;
 	box(ctx, INK, x - 96, y - 66, 192, 112);
 	['#A9C6CF', '#7E9BA6', '#56707C', '#34464F', '#1A242C'].forEach((colour, i) => box(ctx, colour, x - 84 + i * 9, y + 24 - i * 20, 168 - i * 18, 17));
@@ -86,12 +100,6 @@ export function paintStairs(ctx, tick) {
 	ctx.strokeRect(x - 96, y - 66, 192, 112);
 	nib(ctx, INK, 3);
 	ctx.strokeRect(x - 102, y - 72, 204, 124);
-	for (let i = 0; i < 5; i += 1) {
-		const rise = (tick * 0.6 + i * 26) % 130;
-		ctx.globalAlpha = 0.3 * (1 - rise / 130);
-		disc(ctx, '#A9C6CF', x - 64 + i * 32, y - 10 - rise, 20, 30);
-	}
-	ctx.globalAlpha = 1;
 }
 
 export function shade(colour, amount) {
@@ -100,76 +108,69 @@ export function shade(colour, amount) {
 	return `rgb(${part(16)},${part(8)},${part(0)})`;
 }
 
-// Repeatable grain from three whole numbers, 0 to 1.
 export function grain(a, b, c = 0) {
 	let n = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2147483647);
 	n = Math.imul(n ^ (n >>> 13), 1274126177);
 	return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
-function paintSlabs(ctx, plan, salt) {
-	box(ctx, shade(plan.stone, 0.66), 0, 0, ROOM_WIDE, ROOM_TALL);
-	for (let row = 2; row < 9; row += 1) {
+function paintSlabs(ctx, plan, tint, salt) {
+	box(ctx, tint(0.66), 0, 0, ROOM_WIDE, ROOM_TALL);
+	for (let row = 2; row < 9; row++) {
 		const shift = row % 2 ? 40 : 0;
-		for (let column = 0; column < 16; column += 1) {
+		for (let column = 0; column < 16; column++) {
 			const x = column * 80 + shift;
 			const y = row * 80;
 			const tone = 1.16 + grain(column, row, salt) * 0.12;
-			box(ctx, shade(plan.stone, tone), x + 2, y + 2, 76, 76);
-			box(ctx, shade(plan.stone, tone * 1.12), x + 2, y + 2, 76, 4);
-			box(ctx, shade(plan.stone, tone * 0.86), x + 2, y + 73, 76, 5);
-			paintWear(ctx, plan, x, y, column, row, salt);
+			box(ctx, tint(tone), x + 2, y + 2, 76, 76);
+			box(ctx, tint(tone * 1.12), x + 2, y + 2, 76, 4);
+			box(ctx, tint(tone * 0.86), x + 2, y + 73, 76, 5);
+			paintWear(ctx, plan, tint, x, y, column, row, salt);
 		}
 	}
 }
 
-function paintWear(ctx, plan, x, y, column, row, salt) {
+function paintWear(ctx, plan, tint, x, y, column, row, salt) {
 	const luck = grain(column + 40, row, salt);
 	if (luck < 0.2) {
-		ctx.fillStyle = shade(plan.stone, 0.5);
 		const [corner, inward] = luck < 0.1 ? [x + 78, -1] : [x + 2, 1];
-		path(ctx, [[corner, y + 2], [corner + inward * 22, y + 2], [corner + inward * 10, y + 12], [corner, y + 20]]);
-		ctx.fill();
+		fillPath(ctx, tint(0.5), [[corner, y + 2], [corner + inward * 22, y + 2], [corner + inward * 10, y + 12], [corner, y + 20]]);
 	} else if (luck < 0.34) {
-		nib(ctx, shade(plan.stone, 0.6), 2);
-		path(ctx, [[x + 12, y + 14], [x + 32 + luck * 40, y + 34], [x + 40, y + 50], [x + 62, y + 70]]);
-		ctx.stroke();
+		strokePath(ctx, tint(0.6), 2, [[x + 12, y + 14], [x + 32 + luck * 40, y + 34], [x + 40, y + 50], [x + 62, y + 70]]);
 	} else if (luck > 0.86) {
 		ctx.globalAlpha = 0.3;
-		for (let i = 0; i < 5; i += 1) {
+		for (let i = 0; i < 5; i++) {
 			disc(ctx, plan.stain, x + 14 + grain(column, i, salt) * 52, y + 14 + grain(row, i, salt + 3) * 52, 8 + i * 2, 5 + i);
 		}
 		ctx.globalAlpha = 1;
 	}
 }
 
-function paintWalls(ctx, plan, salt) {
-	const { stone } = plan;
-	box(ctx, shade(stone, 0.34), 0, 0, ROOM_WIDE, 160);
-	for (let row = 0; row < 4; row += 1) {
-		for (let column = -1; column < 17; column += 1) {
+function paintWalls(ctx, tint, salt) {
+	box(ctx, tint(0.34), 0, 0, ROOM_WIDE, 160);
+	for (let row = 0; row < 4; row++) {
+		for (let column = -1; column < 17; column++) {
 			const x = column * 80 + (row % 2) * 40;
-			box(ctx, shade(stone, 0.58 + grain(column, row, salt + 9) * 0.16), x + 2, 22 + row * 34, 76, 31);
-			box(ctx, shade(stone, 0.86), x + 2, 22 + row * 34, 76, 3);
+			box(ctx, tint(0.58 + grain(column, row, salt + 9) * 0.16), x + 2, 22 + row * 34, 76, 31);
+			box(ctx, tint(0.86), x + 2, 22 + row * 34, 76, 3);
 		}
 	}
-	box(ctx, shade(stone, 0.3), 0, 0, ROOM_WIDE, 20);
-	// The wall's foot throws a soft dark band on the floor.
+	box(ctx, tint(0.3), 0, 0, ROOM_WIDE, 20);
 	const foot = ctx.createLinearGradient(0, 160, 0, 190);
 	blend(foot, [[0, 'rgba(14,20,32,0.6)'], [1, 'rgba(14,20,32,0)']]);
 	box(ctx, foot, 80, 160, 1120, 30);
 	for (const x of [0, 1200]) {
-		box(ctx, shade(stone, 0.36), x, 0, 80, ROOM_TALL);
-		for (let row = 0; row < 10; row += 1) {
-			box(ctx, shade(stone, 0.44 + grain(x, row, salt) * 0.1), x + 5, row * 80 + 3, 70, 74);
+		box(ctx, tint(0.36), x, 0, 80, ROOM_TALL);
+		for (let row = 0; row < 10; row++) {
+			box(ctx, tint(0.44 + grain(x, row, salt) * 0.1), x + 5, row * 80 + 3, 70, 74);
 		}
-		box(ctx, shade(stone, 0.8), x === 0 ? 72 : 1200, 160, 8, 560);
+		box(ctx, tint(0.8), x === 0 ? 72 : 1200, 160, 8, 560);
 	}
-	box(ctx, shade(stone, 0.36), 0, 720, ROOM_WIDE, 80);
-	for (let column = 0; column < 16; column += 1) {
-		box(ctx, shade(stone, 0.44 + grain(column, 77, salt) * 0.1), column * 80 + 3, 731, 74, 64);
+	box(ctx, tint(0.36), 0, 720, ROOM_WIDE, 80);
+	for (let column = 0; column < 16; column++) {
+		box(ctx, tint(0.44 + grain(column, 77, salt) * 0.1), column * 80 + 3, 731, 74, 64);
 	}
-	box(ctx, shade(stone, 0.8), 72, 720, 1136, 8);
+	box(ctx, tint(0.8), 72, 720, 1136, 8);
 	nib(ctx, INK, 4);
 	ctx.strokeRect(80, 160, 1120, 560);
 }
@@ -179,10 +180,7 @@ function paintDoor(ctx, door, beyond, unlocked) {
 	const great = isGreat(beyond);
 	const vault = beyond.kind === 'vault';
 	const metal = vault ? '#4E8C7C' : great ? '#D79A3C' : '#B07A3A';
-	if (door.side !== 'north') {
-		paintSideDoor(ctx, place, metal, beyond, door.locked, unlocked);
-		return;
-	}
+	if (door.side !== 'north') return paintSideDoor(ctx, place, metal, beyond, door.locked, unlocked);
 	const wide = great ? 150 : 62;
 	const high = great ? 118 : 112;
 	pushTo(ctx, place.x, 160);
@@ -216,7 +214,6 @@ function paintSideDoor(ctx, place, metal, beyond, locked, unlocked) {
 	const half = isGreat(beyond) ? 92 : 62;
 	pushTo(ctx, place.x, place.y);
 	ctx.rotate(Math.atan2(place.dy, place.dx) - Math.PI / 2);
-	// Seen from above: the doorway cuts straight through the wall.
 	box(ctx, INK, -half - 14, -6, half * 2 + 28, 92);
 	box(ctx, metal, -half - 10, -4, 18, 84);
 	ctx.fillRect(half - 8, -4, 18, 84);
@@ -241,24 +238,18 @@ function paintSeal(ctx, x, y, r) {
 	ctx.fillRect(x - r * 0.12, y - r * 0.1, r * 0.24, r * 0.62);
 }
 
-// The crown that marks a warden's door and head.
 export function paintCrown(ctx, x, y, size, colour = '#F0B84A', edge = INK) {
 	const points = [[-22, 0], [-26, -24], [-13, -12], [0, -32], [13, -12], [26, -24], [22, 0]];
-	path(ctx, points.map(([px, py]) => [x + px * size, y + py * size]), true);
-	ctx.fillStyle = colour;
-	nib(ctx, edge, 4);
+	nib(ctx, edge, 3);
 	ctx.lineJoin = 'round';
+	fillPath(ctx, colour, points.map(([px, py]) => [x + px * size, y + py * size]));
 	ctx.stroke();
-	ctx.fill();
 }
 
 function paintBars(ctx, wide, high) {
 	ctx.lineCap = 'round';
 	for (let x = -wide + 12; x < wide; x += 26) {
-		nib(ctx, INK, 11);
-		line(ctx, x, -high, x, -2);
-		nib(ctx, '#7C8A90', 6);
-		line(ctx, x, -high, x, -2);
+		for (const [colour, width] of [[INK, 11], ['#7C8A90', 6]]) strokePath(ctx, colour, width, [[x, -high], [x, -2]]);
 	}
 }
 
@@ -278,7 +269,6 @@ function line(ctx, x1, y1, x2, y2) {
 	ctx.stroke();
 }
 
-// Small brushes every painter shares.
 export function box(ctx, colour, x, y, w, h) {
 	ctx.fillStyle = colour;
 	ctx.fillRect(x, y, w, h);
@@ -306,6 +296,18 @@ export function path(ctx, points, closed = false) {
 	ctx.beginPath();
 	for (const [x, y] of points) ctx.lineTo(x, y);
 	if (closed) ctx.closePath();
+}
+
+export function fillPath(ctx, colour, points) {
+	path(ctx, points, true);
+	ctx.fillStyle = colour;
+	ctx.fill();
+}
+
+export function strokePath(ctx, colour, width, points) {
+	nib(ctx, colour, width);
+	path(ctx, points);
+	ctx.stroke();
 }
 
 export function nib(ctx, colour, width) {

@@ -23,7 +23,6 @@ const asked = new URLSearchParams(window.location.search);
 if (asked.has('shot')) showShot(Number(asked.get('shot')), Number(asked.get('seed')) || 1);
 else startDelve(Number(asked.get('seed')) || Math.floor(Math.random() * 1e9) + 1);
 
-// Play: a fixed 60 Hz clock for the rules, painted once per screen refresh.
 function startDelve(seed) {
 	const run = beginRun(seed);
 	const readIntent = listenForIntent(canvas);
@@ -34,7 +33,7 @@ function startDelve(seed) {
 		owed = Math.min(0.1, owed + (now - (last ?? now)) / 1000);
 		last = now;
 		while (owed >= TICK) {
-			stepRun(run, readIntent(run.viewY), TICK);
+			stepRun(run, readIntent(), TICK);
 			owed -= TICK;
 		}
 		paint(run, false);
@@ -44,7 +43,6 @@ function startDelve(seed) {
 	window.requestAnimationFrame(frame);
 }
 
-// Screenshot: stage one scene, paint it twice, and say when it is ready.
 function showShot(number, seed) {
 	try {
 		const run = stageScene(number, seed);
@@ -64,12 +62,8 @@ function paint(run, steady) {
 }
 
 function announceStatus(run) {
-	const words = {
-		title: 'HEWSHADE. Press Enter to begin.',
-		play: `Floor ${run.floorIndex + 1}, ${FLOORS[run.floorIndex].name}. ${run.room.cleared ? 'The room is clear.' : `Beasts left: ${run.monsters.length}.`}`,
-		report: `Floor ${run.floorIndex + 1} cleared. Press E to go down.`,
-		dead: 'Your light went out. Press R to begin again.',
-		won: 'The great light burns. You won. Press R to begin again.',
-	}[run.state];
+	const { state, floorIndex, room, monsters } = run;
+	const words = state === 'play' ? `Floor ${floorIndex + 1}, ${FLOORS[floorIndex].name}. ${room.cleared ? 'The room is clear.' : `Beasts left: ${monsters.length}.`}`
+		: { title: 'HEWSHADE. Press Enter to begin.', report: 'Floor cleared. Press E to go down.', dead: 'Your light went out. Press R.', won: 'You won. Press R.' }[state];
 	if (status.textContent !== words) status.textContent = words;
 }

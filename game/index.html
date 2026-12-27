@@ -7,9 +7,7 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; }
   body { display: grid; place-items: center; }
-  /* The picture is always 1280 x 800; the page only scales it to fit the window. */
   #game { width: min(100vw, 160vh); height: min(62.5vw, 100vh); display: block; cursor: crosshair; touch-action: none; }
-  /* Read aloud, never shown: the status line screen readers announce. */
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>

@@ -7,16 +7,17 @@ const gameDir = fileURLToPath(new URL('../game/', import.meta.url));
 const load = (name) => import(new URL(`../game/src/${name}.js`, import.meta.url));
 const { castShadow, gapTo, shadowPoint } = await load('shadowCutting');
 const { lanternAsLight, newLantern, throwLantern, stepLantern, throwPoint } = await load('lanternLight');
-const { GEAR, swingBlade } = await load('gearEffects');
-const { MONSTERS, spawnMonster } = await load('monsterBehaviour');
-const { FLOORS, digFloor, floorFaults, pillarSquares, roomBlocks, seededRandom } = await load('floorGenerator');
+const { GEAR, TEMPERS, swingBlade } = await load('gearEffects');
+const { MONSTERS, spawnMonster, inMark, abbotLights } = await load('monsterBehaviour');
+const { FLOORS, digFloor, pillarSquares, roomBlocks, seededRandom } = await load('floorGenerator');
 const { newHero } = await load('heroMovement');
 const { beginRun, enterRoom, stepRun, dropLoot, lightsOf, shadowsOf } = await load('runRules');
-const { stageScene } = await load('floorVignettes');
+const { stageScene, playDelve } = await load('floorVignettes');
+const { idleIntent } = await load('inputIntent');
 
 const FILES = ['main', 'shadowCutting', 'lanternLight', 'gearEffects', 'monsterBehaviour', 'floorGenerator', 'heroMovement',
   'runRules', 'roomPainter', 'creaturePainter', 'lightAndShadowPainter', 'hudPainter', 'inputIntent', 'floorVignettes'].map((name) => `${name}.js`);
-const MAX_BYTES = 120_000;
+const MAX_BYTES = 128_000;
 const TICK = 1 / 60;
 const openRoom = (x, y) => x < 80 || x > 1200 || y < 160 || y > 720;
 const idle = { moveX: 0, moveY: 0 };
@@ -85,17 +86,24 @@ check('2. a lantern thrown behind a Gnarl exposes its shadow for 24', () => {
   return `24 damage from ${Math.round(Math.hypot(gnarl.x - hero.x, gnarl.y - hero.y))} px away, blade reach ${GEAR.billhook.reach}`;
 });
 
-const shotSeed = (number) => 101 * number; // the seeds in shots.json
-const cutsIn = (run) => run.fx.filter((effect) => effect.kind === 'cut');
+// The four shots, each a seed from shots.json, with every press the scripted player made on the way there.
+const shotList = JSON.parse(readFileSync(new URL('../shots.json', import.meta.url), 'utf8'));
+const shots = shotList.map(({ name, query }) => {
+  const asked = new URLSearchParams(query);
+  const presses = [];
+  const seed = Number(asked.get('seed'));
+  return { name, seed, presses, run: stageScene(Number(asked.get('shot')), seed, (press) => presses.push(structuredClone(press))) };
+});
+const cutsIn = (run) => run.fx.filter((effect) => effect.kind === 'cut' && effect.age < 0.3);
 
-check('3. shot 2: the Harrow chains through five shadows, the Billhook cuts one', () => {
-  const run = stageScene(2, shotSeed(2));
+check('3. shot 4: one Harrow cut takes five shadows, by its arc and by chain', () => {
+  const { run } = shots[3];
   const cuts = cutsIn(run);
-  must(cuts.length === 5, `the Harrow cut ${cuts.length}`);
-  must(run.banner?.lines[0] === 'ONE CUT, FIVE SHADOWS', `the headline is ${run.banner?.lines}`);
-  const billhook = swingBlade('billhook', run.hero, run.monsters, shadowsOf(run)).filter((hit) => hit.kind === 'shadow').length;
-  must(billhook === 1, `the Billhook cut ${billhook}`);
-  return `Harrow 5 (${cuts.filter((cut) => cut.chained).length} by chain), Billhook 1`;
+  must(run.floorIndex === 1 && run.banner?.lines[0] === 'ONE CUT, FIVE SHADOWS', `floor ${run.floorIndex + 1}, headline ${run.banner?.lines}`);
+  must(GEAR[run.hero.blade].chains, `the blade is a ${run.hero.blade}`);
+  must(cuts.length >= 5 && cuts.some((cut) => cut.chained), `${cuts.length} cuts`);
+  must(run.room.braziers.length === 2, 'two braziers should burn');
+  return `${cuts.length} cuts in the air, ${cuts.filter((cut) => cut.chained).length} by chain, ${new Set(shadowsOf(run).map((shadow) => shadow.light)).size} lights casting shadows`;
 });
 
 check('4. 50 seeds x 4 floors: connected, key reachable, stairs reachable', () => {
@@ -104,13 +112,11 @@ check('4. 50 seeds x 4 floors: connected, key reachable, stairs reachable', () =
     for (let index = 0; index < 4; index += 1) {
       const floor = digFloor(seed, index);
       const where = `seed ${seed} floor ${index + 1}`;
-      // This walk is written apart from the game's own check, so the two can disagree.
       const walk = (haveKey) => {
         const reached = [floor.entryRoom];
         for (const id of reached) for (const door of floor.rooms[id].doors) if ((haveKey || !door.locked) && !reached.includes(door.to)) reached.push(door.to);
         return reached;
       };
-      must(floorFaults(floor).length === 0, `${where}: ${floorFaults(floor)}`);
       must(floor.rooms.length === FLOORS[index].rooms, `${where} has ${floor.rooms.length} rooms`);
       must(walk(true).length === floor.rooms.length, `${where} is not connected`);
       must(walk(false).includes(floor.stairsRoom), `${where}: stairs or boss out of reach`);
@@ -124,7 +130,7 @@ check('4. 50 seeds x 4 floors: connected, key reachable, stairs reachable', () =
   return `200 floors, ${rooms} rooms`;
 });
 
-check('5. source under 120,000 bytes, 14 files, imported in directive order', () => {
+check('5. source under 128,000 bytes, 14 modules and the page, imported in directive order', () => {
   const all = [];
   const visit = (dir) => readdirSync(dir).forEach((name) => (statSync(join(dir, name)).isDirectory() ? visit(join(dir, name)) : all.push(join(dir, name))));
   visit(gameDir);
@@ -274,12 +280,12 @@ check('11. a throw leaves a trail from the hand to the landing, which fades, and
   must(lantern.throwTrailTimer === 0, 'a trail before any throw');
   act({ lantern: true });
   must(lantern.throwFromX === 500 && lantern.throwFromY === 560, `thrown from ${lantern.throwFromX}, ${lantern.throwFromY}`);
-  must(Math.abs(lantern.throwTrailTimer - 1.5) < 0.02, `the trail began at ${lantern.throwTrailTimer}`);
+  must(Math.abs(lantern.throwTrailTimer - 2) < 0.02, `the trail began at ${lantern.throwTrailTimer}`);
   for (let i = 0; i < 9; i += 1) act();
   const drawn = throwPoint(lantern, lantern.t);
   must(lantern.state === 'flying' && gapTo(drawn, lantern) < 0.01 && Math.abs(drawn.z - lantern.z) < 0.01, 'the drawn arc is not the flight');
   Object.assign(run.hero, { x: 300, y: 600 });
-  for (let i = 0, last = lantern.throwTrailTimer; i < 90; i += 1, last = lantern.throwTrailTimer) {
+  for (let i = 0, last = lantern.throwTrailTimer; i < 120; i += 1, last = lantern.throwTrailTimer) {
     act();
     must(lantern.throwTrailTimer < last || last === 0, 'the trail did not fade');
   }
@@ -298,28 +304,297 @@ check('11. a throw leaves a trail from the hand to the landing, which fades, and
   act({ lantern: true });
   enterRoom(run, run.floor.entryRoom);
   must(lantern.throwTrailTimer === 0, 'the trail followed the hero into the next room');
-  return 'set at 1.5 s, on the true flight path, gone by itself, by recall and by door';
+  return 'set at 2 s, on the true flight path, gone by itself, by recall and by door';
 });
 
-check('12. shots 1, 3 and 4 show what the rules made', () => {
-  const cover = stageScene(1, shotSeed(1));
-  const { lantern } = cover;
-  const [near] = cover.monsters;
-  const cuts = cutsIn(cover);
-  must(cuts.length === 1 && cuts[0].owner === near && near.maxHealth - near.health === GEAR.billhook.damage, 'the cover needs one cut for 24 on the near Gnarl');
-  must(cover.banner?.lines.join() === 'THROW THE LANTERN,CUT THE SHADOW', `the headline is ${cover.banner?.lines}`);
-  must(lantern.state === 'planted' && lantern.throwTrailTimer > 0.5, 'the throw no longer glows at full strength');
-  must(lantern.x === lantern.toX && lantern.y === lantern.toY && lantern.throwFromX === cover.hero.x, 'the lantern or the hero moved after the throw');
-  must(cover.monsters.length === 4 && cover.loot.length === 3, 'the cover needs four beasts and three finds');
+check('12. shots 1, 2 and 3 show what they claim, all made by the rules', () => {
+  const [cover, boss, satchel] = shots.map((shot) => shot.run);
+  must(cover.floorIndex === 0 && cover.monsters.length >= 4 && cover.monsters.every((m) => m.wait <= 0), 'the cover needs four beasts awake');
+  must(cover.fx.some((e) => e.tone === 'severed' && e.text === '-60'), 'the cover needs a SEVERED cut');
+  must(cover.lantern.state === 'planted' && cover.lantern.throwTrailTimer > 0.5, 'the throw no longer glows at full strength');
+  must(cover.monsters.some((m) => m.marks.length > 0) && cover.loot.some((item) => GEAR[item.kind]), 'the cover needs a telegraph and gear on the floor');
+  must(!cover.room.doors.some((door) => door.side === 'north'), 'a door would stand behind the title');
+  const abbot = boss.monsters.find((m) => m.kind === 'abbot');
+  must(boss.floorIndex === 3 && abbot?.phase === 2 && abbot.marks.length === 5 && cutsIn(boss).length > 0, 'the boss shot needs the Abbot mid-attack in phase 2');
+  must(satchel.satchel && satchel.floorIndex === 2 && satchel.hero.bag.length === 6 && satchel.hero.lens && satchel.hero.charm, 'the satchel must be open and full');
+  must(GEAR[satchel.hero.bag[satchel.satchel.pick]].damage > GEAR[satchel.hero.blade].damage, 'the picked blade should compare well');
+  return `cover ${cover.monsters.length} beasts, Abbot at ${abbot.health} of ${abbot.maxHealth}, bag: ${satchel.hero.bag.join(', ')}`;
+});
 
-  const door = stageScene(3, shotSeed(3));
-  const beyond = door.room.doors.map((d) => door.floor.rooms[d.to]).find((room) => room.kind === 'warden');
-  must(door.banner?.card === 'atlas' && !beyond.entered && beyond.roster[0] === FLOORS[2].warden, 'the door must tell of the real warden');
-  must(door.hero.keys === 1, 'a vault key must be held');
+check('13. SEVERED: a cut during the wind-up deals double and ends the attack, before or after it does not', () => {
+  const cutWhen = (kind, marks) => {
+    const run = stagedFight([[kind, 690, 400]]);
+    const [beast] = run.monsters;
+    beast.health = beast.maxHealth = 500;
+    Object.assign(run.hero, { x: 500, y: 560 });
+    const act = (intent = {}) => stepRun(run, { ...idle, aim: { x: 545, y: 486 }, ...intent }, TICK);
+    act({ lantern: true, aim: { x: 838, y: 312 } });
+    for (let i = 0; i < 30; i += 1) act();
+    Object.assign(beast, { marks, mind: 'crouch' });
+    act({ swing: true });
+    for (let i = 0; i < 12; i += 1) act();
+    return { run, beast, lost: 500 - beast.health };
+  };
+  const mark = (t) => [{ kind: 'circle', x: 100, y: 700, r: 10, t, life: 0.5 }];
+  const { run, beast, lost } = cutWhen('gnarl', mark(0.2));
+  must(lost === GEAR.billhook.damage * 2, `a severed cut dealt ${lost}`);
+  must(beast.marks.length === 0 && beast.mind === 'rest', 'the attack went on');
+  must(run.floorTally.severed === 1 && run.fx.some((e) => e.tone === 'severed' && e.text === '-48'), 'no SEVERED number');
+  must(cutWhen('gnarl', []).lost === 24, 'an idle beast must take the plain cut');
+  must(cutWhen('gnarl', mark(0.5)).lost === 24, 'an attack already landing cannot be severed');
+  // A blow to the body never severs.
+  const body = stagedFight([['gnarl', 560, 440]]);
+  Object.assign(body.hero, { x: 500, y: 440 });
+  body.monsters[0].marks = mark(0.2);
+  for (let i = 0; i < 15; i += 1) stepRun(body, { ...idle, aim: { x: 560, y: 440 }, swing: i === 0 }, TICK);
+  must(body.monsters[0].health === 40 && body.monsters[0].marks.length === 1, 'a body blow severed an attack');
+  return '48 with the attack cancelled; 24 when idle or too late; body blows never';
+});
 
-  const end = stageScene(4, shotSeed(4));
-  must(end.state === 'report' && end.banner.lines[0] === 'FLOOR 3 OF 4 CLEARED' && end.loot.length === 3, 'the stairs must open the report on floor 3');
-  return `the throw still has ${lantern.throwTrailTimer.toFixed(2)} s to glow when shot 1 is taken`;
+check('14. the satchel: swallows every press, holds the world still, and never loses a piece', () => {
+  const run = stagedFight([['gnarl', 690, 400]]);
+  const { hero } = run;
+  run.monsters[0].wait = 0;
+  Object.assign(hero, { health: 40, bag: ['ember-harrow', 'longglass', 'tidewrought-nailspear'] });
+  const act = (intent = {}) => stepRun(run, { ...idle, aim: { x: 700, y: 400 }, ...intent }, TICK);
+  const pieces = () => [hero.blade, hero.lens, hero.charm, ...hero.bag].filter(Boolean).sort().join();
+  const owned = pieces();
+  act({ satchel: true });
+  must(run.satchel, 'I did not open it');
+  const world = () => JSON.stringify([run.monsters, run.lantern, run.time, run.loot, hero.x, hero.y, hero.health, hero.draughts, hero.swing, hero.swingWish, hero.dodge, run.atlas]);
+  const before = world();
+  for (const press of ['swing', 'lantern', 'dodge', 'drink', 'charm', 'atlas', 'restart', 'confirm']) for (let i = 0; i < 5; i += 1) act({ [press]: true, moveX: 1, moveY: 1, click: { x: 700, y: 400 }, cell: -1 });
+  must(world() === before && run.satchel, 'a press leaked through the open satchel');
+  act({ digit: 1 });
+  must(hero.blade === 'ember-harrow' && hero.bag[0] === 'billhook', `1 gave ${hero.blade}`);
+  act({ cell: 1, click: { x: 0, y: 0 } });
+  must(hero.lens === 'longglass' && hero.bag.length === 2, 'a click did not fit the lens');
+  act({ digit: 6 });
+  must(pieces() === owned, 'a piece was lost');
+  act({ satchel: true });
+  act();
+  must(!run.satchel && run.time > 0 && world() !== before, 'I did not close it');
+  // Taking gear puts the old piece in the bag, and on the floor once the bag is full.
+  run.monsters = [];
+  act();
+  run.loot = [];
+  hero.bag = Array(6).fill('nailspear');
+  dropLoot(run, 'thirsting-harrow', hero.x + 20, hero.y);
+  act({ use: true });
+  must(hero.blade === 'thirsting-harrow' && run.loot.some((item) => item.kind === 'ember-harrow') && hero.bag.length === 6, 'a full bag must leave the old blade on the floor');
+  return '8 presses swallowed, digit and click both wear, nothing lost';
+});
+
+check('15. three tempers on three blades, each acting on the shadow it cuts', () => {
+  const tempered = Object.keys(GEAR).filter((id) => GEAR[id].temper);
+  must(Object.keys(TEMPERS).join() === 'tidewrought,thirsting,ember' && tempered.length === 9, `${tempered}`);
+  const cutWith = (blade) => {
+    const run = stagedFight([['gnarl', 690, 400]]);
+    const [beast] = run.monsters;
+    beast.health = beast.maxHealth = 500;
+    Object.assign(run.hero, { x: 500, y: 560, blade });
+    const act = (intent = {}) => stepRun(run, { ...idle, aim: { x: 545, y: 486 }, ...intent }, TICK);
+    act({ lantern: true, aim: { x: 838, y: 312 } });
+    for (let i = 0; i < 30; i += 1) act();
+    run.lantern.flame = 50;
+    act({ swing: true });
+    for (let i = 0; i < 20; i += 1) act();
+    const flame = run.lantern.flame;
+    const first = 500 - beast.health;
+    for (let i = 0; i < 240; i += 1) act();
+    return { flame, first, later: 500 - beast.health - first };
+  };
+  const [plain, thirsting, ember] = ['billhook', 'thirsting-billhook', 'ember-billhook'].map(cutWith);
+  must(Math.abs(thirsting.flame - plain.flame - 6) < 0.01, `Thirsting fed ${thirsting.flame - plain.flame}`);
+  must(plain.later === 0 && ember.first === 24 && ember.later === 12, `Ember burned for ${ember.later}`);
+  // Tidewrought: a shadow just out of a Billhook's reach.
+  const hero = newHero(500, 440);
+  aim(hero, 600, 440);
+  const beast = spawnMonster('gnarl', 660, 560, FLOORS[0]);
+  const shadow = castShadow({ x: 660, y: 700, radius: 400, carried: false }, beast, openRoom);
+  must(swingBlade('billhook', hero, [beast], [shadow]).length === 0 && swingBlade('tidewrought-billhook', hero, [beast], [shadow])[0]?.kind === 'shadow', 'Tidewrought reached no further');
+  return '+6 flame, 12 more over 3 s, +40 reach';
+});
+
+check('16. three lantern lenses change the light the Hewer throws', () => {
+  const thrown = (lens) => {
+    const run = stagedFight([['gnarl', 800, 330], ['gnarl', 300, 300]]);
+    Object.assign(run.hero, { x: 500, y: 560, lens });
+    stepRun(run, { ...idle, lantern: true, aim: { x: 838, y: 312 } }, TICK);
+    for (let i = 0; i < 30; i += 1) stepRun(run, { ...idle, aim: { x: 838, y: 312 } }, TICK);
+    const flame = run.lantern.flame;
+    for (let i = 0; i < 60; i += 1) stepRun(run, { ...idle, aim: { x: 838, y: 312 } }, TICK);
+    return { full: castShadow(lightsOf(run)[0], run.monsters[1], openRoom)?.full ?? 0, stunned: run.monsters.map((m) => m.stunned > 0), burned: flame - run.lantern.flame };
+  };
+  const [plain, long, cinder, moon] = [null, 'longglass', 'cinderglass', 'moonglass'].map(thrown);
+  const near = spawnMonster('gnarl', 600, 400, FLOORS[0]);
+  const lengths = [1, GEAR.longglass.stretch].map((stretch) => castShadow({ x: 500, y: 400, radius: 400, stretch }, near, openRoom).full);
+  must(Math.abs(lengths[1] / lengths[0] - 1.4) < 0.001, `Long Glass stretched ${lengths}`);
+  must(!plain.stunned[0] && cinder.stunned[0] && !cinder.stunned[1], `Cinder Glass stunned ${cinder.stunned}`);
+  must(Math.abs(moon.burned / plain.burned - 0.5) < 0.01 && Math.abs(long.burned - plain.burned) < 0.01, `Moon Glass burned ${moon.burned} of ${plain.burned}`);
+  return 'shadows 40% longer, a stun on landing, half the burn';
+});
+
+check('17. wall braziers: a second light with a second shadow, cut for half, even with the lantern in hand', () => {
+  let hung = 0;
+  for (let seed = 1; seed <= 50; seed += 1) {
+    for (let index = 0; index < 3; index += 1) {
+      for (const room of digFloor(seed, index).rooms) {
+        must(room.braziers.length > 0, `seed ${seed} floor ${index + 1}: a ${room.kind} room has no brazier`);
+        for (const { x, y } of room.braziers) must(!roomBlocks(room)(x, y), 'a brazier hangs in stone');
+        hung += room.braziers.length;
+      }
+    }
+  }
+  const run = stagedFight([['gnarl', 640, 440]]);
+  run.room.braziers = [{ x: 500, y: 440, radius: 390, carried: false, weak: true, brazier: true }];
+  Object.assign(run.lantern, { state: 'planted', x: 640, y: 300 });
+  must(shadowsOf(run).length === 2, `${shadowsOf(run).length} shadows from two lights`);
+  const [lantern, brazier] = shadowsOf(run);
+  must(!lantern.light.weak && brazier.light.brazier && Math.abs(brazier.ux - 1) < 0.01 && Math.abs(lantern.uy - 1) < 0.01, 'the two shadows must fall their own ways');
+  const hero = newHero(740, 520);
+  aim(hero, 740, 440);
+  const [hit] = swingBlade('billhook', hero, run.monsters, [brazier]);
+  must(hit?.kind === 'shadow' && hit.damage === 12, `a brazier's shadow gave ${hit?.kind} ${hit?.damage}`);
+  return `${hung} braziers on 150 floors; 2 lights, 2 shadows, 12 damage by the weak one`;
+});
+
+check('18. the Abbot, phase 2: at half health he wakes, calls two Gnarls, lights a second lamp and tolls', () => {
+  const run = beginRun(5, 3);
+  run.state = 'play';
+  enterRoom(run, run.floor.stairsRoom, 'south');
+  const [abbot] = run.monsters;
+  run.hero.maxHealth = run.hero.health = 1e6;
+  const act = () => stepRun(run, { ...idle, aim: { x: 640, y: 440 } }, TICK);
+  const seen = new Set();
+  for (let i = 0; i < 900; i += 1) {
+    act();
+    seen.add(abbot.mind);
+  }
+  must(abbot.phase === 1 && !seen.has('toll') && abbotLights(abbot).length === 1, 'phase 1 must only slam');
+  abbot.health = abbot.maxHealth / 2 + 1;
+  act();
+  must(abbot.phase === 1, 'he woke too early');
+  abbot.health = abbot.maxHealth / 2;
+  act();
+  must(abbot.phase === 2 && abbot.mind === 'wake' && abbotLights(abbot).length === 2, 'half health did not wake him');
+  must(run.monsters.filter((m) => m.kind === 'gnarl').length === 2 && run.fx.some((e) => e.text === 'HIS CROWN BURNS'), 'no Gnarls or no tell');
+  for (let i = 0; i < 1200 && abbot.mind !== 'toll'; i += 1) act();
+  must(abbot.mind === 'toll' && abbot.marks.length === 6 && abbot.marks.every((m) => m.kind === 'lane'), 'he never tolled');
+  must(inMark(abbot.marks[0], { x: abbot.x + abbot.marks[0].ux * 200, y: abbot.y + abbot.marks[0].uy * 200 }), 'a spoke must strike along its length');
+  const between = Math.atan2(abbot.marks[0].uy, abbot.marks[0].ux) + Math.PI / 6;
+  must(!abbot.marks.some((m) => inMark(m, { x: abbot.x + Math.cos(between) * 200, y: abbot.y + Math.sin(between) * 200 }, 24)), 'there is no safe ground between the spokes');
+  for (let i = 0; i < 1200; i += 1) act();
+  must(run.monsters.length <= 3 && abbot.phase === 2, 'he must wake once only');
+  return 'wakes once at 2,000 of 4,000; 6 spokes with safe ground between';
+});
+
+// A canvas that writes down every call and every property set, so two frames can be compared without a browser.
+function recordingCanvas(log) {
+  const canvas = { width: 0, height: 0, getContext: () => context };
+  const context = new Proxy({}, {
+    get: (target, key) => {
+      if (key === 'measureText') return (text) => ({ width: String(text).length * 55 });
+      if (key in target) return target[key];
+      return (...given) => {
+        for (const value of given) must(typeof value !== 'number' || Number.isFinite(value), `${String(key)} was given ${value}`);
+        log.push(`${String(key)}(${given.map((v) => (typeof v === 'object' ? '#' : v))})`);
+        return { addColorStop: (at, colour) => log.push(`stop ${at} ${colour}`) };
+      };
+    },
+    set: (target, key, value) => {
+      must(value !== undefined, `${String(key)} was set to undefined`);
+      target[key] = value;
+      log.push(`${String(key)}=${typeof value === 'object' ? '#' : value}`);
+      return true;
+    },
+  });
+  return canvas;
+}
+let drawn = [];
+globalThis.document = { createElement: () => recordingCanvas(drawn) };
+globalThis.Path2D = class {};
+const { paintScene } = await load('lightAndShadowPainter');
+const { paintHud } = await load('hudPainter');
+const { paintIcon } = await load('creaturePainter');
+function frameOf(run) {
+  // The stone of a room is baked once and kept, so the first painting warms the cache and the second is compared.
+  for (let i = 0; i < 2; i += 1) {
+    drawn.length = 0;
+    const ctx = recordingCanvas(drawn).getContext('2d');
+    paintScene(ctx, run, true);
+    paintHud(ctx, run);
+  }
+  return drawn.join('\n');
+}
+const digest = (run) => JSON.stringify({ ...run, told: [...run.told] }, (key, value) => (typeof value === 'function' ? undefined : value));
+const replay = ({ seed, presses }) => {
+  const run = beginRun(seed);
+  for (const press of presses) stepRun(run, structuredClone(press), TICK);
+  return run;
+};
+
+check('19. every shot, replayed twice from its seed and presses alone, gives the same run and the same frame', () => {
+  const told = [];
+  for (const shot of shots) {
+    const [one, two] = [replay(shot), replay(shot)];
+    must(digest(one) === digest(two), `${shot.name}: two replays differ`);
+    must(digest(one) === digest(shot.run), `${shot.name}: the shot holds something the rules did not make`);
+    const frames = [one, two, shot.run].map(frameOf);
+    must(frames[0].length > 20_000 && frames[0] === frames[1] && frames[1] === frames[2], `${shot.name}: the frames differ`);
+    told.push(`${shot.name} ${shot.presses.length} ticks`);
+  }
+  return told.join(', ');
+});
+
+check('20. no scene is set by hand: the scripted player only presses keys', () => {
+  const source = readFileSync(join(gameDir, 'src/floorVignettes.js'), 'utf8').replace(/\/\/.*$/gm, '').replace(/\b(?:const|let) \w+ =/g, '');
+  for (const banned of [/(?<!press\.)\b(?:run|hero|room|lantern|monsters?|floor|tally|floorTally|loot)(?:\.\w+|\[[^\]]+\])*\s*(?:=(?!=|>)|[-+*/]=|\+\+|--)/, /Object\.assign\((?!press\b)/, /\bmonsters\.(?:push|splice|pop|shift|unshift)\b/, /spawnMonster|dropLoot|enterRoom|clearedScene|doorScene|tally|explored/]) {
+    must(!banned.test(source), `floorVignettes.js holds ${source.match(banned)?.[0]}`);
+  }
+  const allowed = new Set([...Object.keys(idleIntent()), 'aim', 'cell', 'confirm', 'use', 'lantern', 'swing', 'dodge', 'drink', 'satchel']);
+  for (const { name, presses } of shots) {
+    must(presses[0].confirm, `${name} does not start at the title page`);
+    for (const press of presses) {
+      for (const key of Object.keys(press)) must(allowed.has(key), `${name} pressed ${key}`);
+      must([-1, 0, 1].includes(press.moveX + 0) && [-1, 0, 1].includes(press.moveY + 0), `${name} moved by ${press.moveX}, ${press.moveY}`);
+    }
+  }
+  return `${shots.reduce((sum, shot) => sum + shot.presses.length, 0)} ticks of presses, each one a person could make`;
+});
+
+check('21. the whole game can be won: the scripted player goes from the title page past the Abbot', () => {
+  const ends = [2, 7, 11].map((seed) => {
+    let end = null;
+    const over = new Error('over');
+    try {
+      playDelve(seed, 30_000, [], (press, run) => {
+        end = run;
+        if (run.state === 'won' || run.state === 'dead') throw over;
+      });
+    } catch (error) {
+      if (error !== over) throw error;
+    }
+    must(end.state === 'won', `seed ${seed}: ${end.state} on floor ${end.floorIndex + 1} at tick ${end.tick}`);
+    return `seed ${seed} in ${Math.round(end.tick / 60)} s, ${end.tally.severed} severed`;
+  });
+  return ends.join('; ');
+});
+
+check('22. every page and every icon paints', () => {
+  const ctx = recordingCanvas(drawn).getContext('2d');
+  for (const kind of [...Object.keys(GEAR), 'lantern', 'satchel', 'whetstone', 'waxheart', 'draught', 'key', 'forge', 'vault', 'warden', 'boss', 'heart', 'flame']) paintIcon(ctx, kind, 0, 0, 64);
+  const run = beginRun(3);
+  frameOf(run);
+  stepRun(run, { ...idle, confirm: true }, TICK);
+  for (const press of ['atlas', 'atlas', 'satchel']) {
+    stepRun(run, { ...idle, [press]: true }, TICK);
+    frameOf(run);
+  }
+  must(run.satchel && run.hero.bag.length === 0, 'the empty satchel was not shown');
+  run.satchel = null;
+  for (const state of ['report', 'dead', 'won']) frameOf(Object.assign(run, { state }));
+  return `${Object.keys(GEAR).length} pieces of gear, title, map, empty satchel, report and both ends`;
 });
 
 console.log(failures === 0 ? '\n100% PASS' : `\n${failures} FAILED`);

@@ -14,7 +14,7 @@ export function castShadow(light, body, blocks) {
 	if (d < 1 || d > light.radius || wallBetween(light, body, blocks)) return null;
 	const ux = dx / d;
 	const uy = dy / d;
-	const full = Math.min(3.6 * body.h, Math.max(0.6 * body.h, body.h * (0.55 + d / 170)));
+	const full = Math.min(3.6 * body.h, Math.max(0.6 * body.h, body.h * (0.55 + d / 170))) * (light.stretch ?? 1);
 	const w0 = 0.9 * body.r;
 	const w1 = Math.min(3 * w0, w0 * (1 + full / Math.max(d, 60)));
 	let len = 0;
@@ -33,7 +33,6 @@ export function shadowPoint(shadow, t, v) {
 	return { x: shadow.x + shadow.ux * along - shadow.uy * side, y: shadow.y + shadow.uy * along + shadow.ux * side };
 }
 
-// True when (x, y) lies on the shadow, give or take `slack` pixels.
 export function shadowCovers(shadow, x, y, slack = 0) {
 	const dx = x - shadow.x;
 	const dy = y - shadow.y;
@@ -69,7 +68,7 @@ export function cutShadows(blade, shadows, chain = false) {
 		cuts.push({ shadow, x: point.x, y: point.y, from: null });
 	}
 	if (!chain) return cuts;
-	for (let i = 0; i < cuts.length; i += 1) {
+	for (let i = 0; i < cuts.length; i++) {
 		for (const shadow of shadows) {
 			if (taken.has(shadow.owner) || !shadowsTouch(cuts[i].shadow, shadow)) continue;
 			taken.add(shadow.owner);
@@ -89,12 +88,10 @@ export function strikesBody(blade, body) {
 	return turn <= blade.arc / 2 + Math.asin(Math.min(1, body.r / d));
 }
 
-// True when two shadows overlap or lie within six pixels of each other.
 function shadowsTouch(a, b) {
 	return samplesOf(a).some((p) => shadowCovers(b, p.x, p.y, 6)) || samplesOf(b).some((p) => shadowCovers(a, p.x, p.y, 6));
 }
 
-// True when a blade swung in any direction from (x, y) could cut this shadow.
 export function shadowInReach(x, y, reach, shadow) {
 	return cutPoint({ x, y, ax: 1, ay: 0, reach, arc: Math.PI * 2 }, shadow) !== null;
 }
@@ -102,7 +99,7 @@ export function shadowInReach(x, y, reach, shadow) {
 function wallBetween(a, b, blocks) {
 	const d = gapTo(a, b);
 	const steps = Math.ceil(d / 16);
-	for (let i = 1; i < steps; i += 1) {
+	for (let i = 1; i < steps; i++) {
 		if (blocks(a.x + ((b.x - a.x) * i) / steps, a.y + ((b.y - a.y) * i) / steps)) return true;
 	}
 	return false;
